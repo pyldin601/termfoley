@@ -2,9 +2,9 @@
 //! dedicated thread while the wrapped program produces output.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rodio::buffer::SamplesBuffer;
 use rodio::{DeviceSinkBuilder, nz};
@@ -15,11 +15,18 @@ const VARIANTS: usize = 8;
 const BASE_INTERVAL_MS: u64 = 50;
 const JITTER_MS: u64 = 14;
 
-/// Shared state between the output reader and the audio thread.
+/// Output arriving this soon after a keystroke is treated as the echo of the
+/// user's own typing (and the input box redraw) and stays silent.
+const INPUT_ECHO_MS: u64 = 150;
+
+/// Shared state between the input and output threads and the audio thread.
 #[derive(Clone)]
 pub struct Activity {
   chars: Arc<AtomicUsize>,
   stop: Arc<AtomicBool>,
+  started: Instant,
+  /// Milliseconds since `started` of the last keystroke, plus one; 0 means none yet.
+  last_input: Arc<AtomicU64>,
 }
 
 impl Activity {
@@ -27,14 +34,30 @@ impl Activity {
     Activity {
       chars: Arc::new(AtomicUsize::new(0)),
       stop: Arc::new(AtomicBool::new(false)),
+      started: Instant::now(),
+      last_input: Arc::new(AtomicU64::new(0)),
     }
   }
 
-  /// Records `n` newly printed characters.
+  fn now_ms(&self) -> u64 {
+    self.started.elapsed().as_millis() as u64
+  }
+
+  /// Records that the user just typed something.
+  pub fn input(&self) {
+    self.last_input.store(self.now_ms() + 1, Ordering::Relaxed);
+  }
+
+  /// Records `n` newly printed characters, unless they are likely an input echo.
   pub fn add(&self, n: usize) {
-    if n > 0 {
-      self.chars.fetch_add(n, Ordering::Relaxed);
+    if n == 0 {
+      return;
     }
+    let last = self.last_input.load(Ordering::Relaxed);
+    if last != 0 && self.now_ms() + 1 - last < INPUT_ECHO_MS {
+      return;
+    }
+    self.chars.fetch_add(n, Ordering::Relaxed);
   }
 
   pub fn stop(&self) {
@@ -208,4 +231,22 @@ pub fn start(activity: Activity, volume: f32, sound: Sound) -> Option<thread::Jo
     })
     .ok()?;
   Some(handle)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn output_right_after_input_is_muted() {
+    let a = Activity::new();
+    a.add(5);
+    assert_eq!(a.chars.swap(0, Ordering::Relaxed), 5);
+    a.input();
+    a.add(3);
+    assert_eq!(a.chars.swap(0, Ordering::Relaxed), 0);
+    thread::sleep(Duration::from_millis(INPUT_ECHO_MS + 20));
+    a.add(4);
+    assert_eq!(a.chars.swap(0, Ordering::Relaxed), 4);
+  }
 }

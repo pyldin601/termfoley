@@ -167,6 +167,7 @@ fn run() -> Result<i32> {
   }
 
   // Our stdin -> child. This thread blocks on read and is abandoned at exit.
+  let input_activity = activity.clone();
   thread::spawn(move || {
     let mut stdin = std::io::stdin().lock();
     let mut buf = [0u8; 4096];
@@ -174,6 +175,8 @@ fn run() -> Result<i32> {
       match stdin.read(&mut buf) {
         Ok(0) | Err(_) => break,
         Ok(n) => {
+          // Mark before forwarding so the echo that follows is already muted.
+          input_activity.input();
           if writer.write_all(&buf[..n]).and_then(|_| writer.flush()).is_err() {
             break;
           }

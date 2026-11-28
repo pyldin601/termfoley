@@ -15,7 +15,8 @@ Options: `--sound <blip|teletype|click>` (default blip), `--volume <0.0-1.0>` (d
 
 Milestone 1 (macOS, Linux): PTY pass-through, raw mode with restore on exit, panic and SIGTERM/SIGHUP, resize
 forwarding, ~20 ticks/s rate-limited ticker. Ticks count printable characters outside escape sequences, so
-full-screen TUIs that redraw spinners still tick.
+full-screen TUIs that redraw spinners still tick. Output within 150 ms of a keystroke is treated as the echo of
+your typing and stays silent.
 
 Next: a virtual screen (`vt100`) so only changed cells tick; sounds for errors, finishing and waiting for input;
 sound packs (original sounds only); config file; Windows via ConPTY; per-agent timbres.
