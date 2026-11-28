@@ -1,17 +1,20 @@
-//! Long-running audio engine: synthesizes tick samples once, then plays them from a
-//! dedicated thread while the wrapped program produces output.
+//! Long-running audio engine: synthesizes all sounds into memory once, then
+//! plays them from a dedicated thread while the wrapped program produces output.
+//! Every sound is generated here; there are no audio files.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use anyhow::{Context, Result};
 use rodio::buffer::SamplesBuffer;
+use rodio::{DeviceSinkBuilder, SampleRate, nz};
 
 use crate::printable::Counts;
-use rodio::{DeviceSinkBuilder, nz};
 
-const SAMPLE_RATE: u32 = 48_000;
+const RATE: SampleRate = nz!(48_000);
+const SAMPLE_RATE: u32 = RATE.get();
 const VARIANTS: usize = 8;
 /// Shortest gap between two ticks (~20 ticks/s at full speed, before jitter).
 const BASE_INTERVAL_MS: u64 = 50;
@@ -42,6 +45,8 @@ pub struct Activity {
   started: Instant,
   /// Milliseconds since `started` of the last keystroke, plus one; 0 means none yet.
   last_input: Arc<AtomicU64>,
+  /// The audio thread, woken when there is something to play.
+  waker: Arc<OnceLock<thread::Thread>>,
 }
 
 impl Activity {
@@ -54,6 +59,13 @@ impl Activity {
       stop: Arc::new(AtomicBool::new(false)),
       started: Instant::now(),
       last_input: Arc::new(AtomicU64::new(0)),
+      waker: Arc::new(OnceLock::new()),
+    }
+  }
+
+  fn wake(&self) {
+    if let Some(t) = self.waker.get() {
+      t.unpark();
     }
   }
 
@@ -73,17 +85,19 @@ impl Activity {
       return;
     }
     let last = self.last_input.load(Ordering::Relaxed);
-    if c.cursor > 0 && last != 0 && self.now_ms() + 1 - last < INPUT_ECHO_MS {
+    if c.cursor > 0 && last != 0 && (self.now_ms() + 1).saturating_sub(last) < INPUT_ECHO_MS {
       return;
     }
     self.chars.fetch_add(c.chars, Ordering::Relaxed);
     self.newlines.fetch_add(c.newlines, Ordering::Relaxed);
     self.returns.fetch_add(c.returns, Ordering::Relaxed);
     self.cursor.fetch_add(c.cursor, Ordering::Relaxed);
+    self.wake();
   }
 
   pub fn stop(&self) {
     self.stop.store(true, Ordering::Relaxed);
+    self.wake();
   }
 }
 
@@ -143,7 +157,12 @@ impl Sound {
       // unrelated pitches with mixed lengths, so a stream reads as busy computation.
       Sound::Blip => [4270.0, 4450.0, 4640.0, 4970.0, 5340.0, 5670.0]
         .iter()
-        .flat_map(|&f| [synth_blip(f, 14.0 + rng.unit() * 8.0), synth_blip(f, 28.0 + rng.unit() * 14.0)])
+        .flat_map(|&f| {
+          [
+            synth_blip(f, 14.0 + rng.unit() * 8.0),
+            synth_blip(f, 28.0 + rng.unit() * 14.0),
+          ]
+        })
         .collect(),
       Sound::Teletype => (0..VARIANTS)
         .map(|_| {
@@ -469,8 +488,8 @@ fn synth_noise_hit(rng: &mut Rng, freq: f32, q: f32, len_ms: f32, body_hz: f32, 
   out
 }
 
-/// Starts the audio thread. Returns `None` (after printing a warning) when no
-/// output device is available, so the wrapper still works silently.
+/// Opens the default output device and starts the audio thread. Fails when no
+/// output device is available.
 pub fn start(
   activity: Activity,
   volume: f32,
@@ -478,19 +497,18 @@ pub fn start(
   newline: Newline,
   wave: Wave,
   cursor: Cursor,
-) -> Option<thread::JoinHandle<()>> {
-  let mut sink = match DeviceSinkBuilder::open_default_sink() {
-    Ok(sink) => sink,
-    Err(err) => {
-      eprintln!("termtick: no audio output ({err}); running silently");
-      return None;
-    }
-  };
+) -> Result<thread::JoinHandle<()>> {
+  // rodio's default error callback prints to stderr, which would land in the
+  // middle of the wrapped program's screen (ALSA reports every buffer underrun).
+  let mut sink = DeviceSinkBuilder::from_default_device()
+    .and_then(|builder| builder.with_error_callback(|_| {}).open_sink_or_fallback())
+    .context("no audio output device")?;
   sink.log_on_drop(false);
 
   let handle = thread::Builder::new()
     .name("termtick-audio".into())
     .spawn(move || {
+      let _ = activity.waker.set(thread::current());
       let mut rng = Rng::seeded();
       let ticks = sound.variants(&mut rng);
       let newline_sound = newline.samples(&mut rng, wave, 1.0);
@@ -499,7 +517,7 @@ pub fn start(
       let mixer = sink.mixer();
       let play = |samples: &[f32], gain: f32| {
         let samples: Vec<f32> = samples.iter().map(|s| s * gain).collect();
-        mixer.add(SamplesBuffer::new(nz!(1), nz!(48_000), samples));
+        mixer.add(SamplesBuffer::new(nz!(1), RATE, samples));
       };
       let mut last = usize::MAX;
       let mut last_newline: Option<Instant> = None;
@@ -542,13 +560,15 @@ pub fn start(
           let jitter = rng.next_u64() % (JITTER_MS * 2 + 1);
           thread::sleep(Duration::from_millis(BASE_INTERVAL_MS - JITTER_MS + jitter));
         } else {
-          thread::sleep(Duration::from_millis(8));
+          // Nothing to play: sleep until `Activity` wakes us. The timeout is only
+          // a safety net.
+          thread::park_timeout(Duration::from_millis(500));
         }
       }
       drop(sink);
     })
-    .ok()?;
-  Some(handle)
+    .context("failed to start the audio thread")?;
+  Ok(handle)
 }
 
 #[cfg(test)]

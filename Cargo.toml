@@ -2,10 +2,25 @@
 name = "termtick"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
+description = "Film-style sound feedback for AI agent CLIs and any terminal program: soft blips while text streams in."
+authors = ["Roman Lakhtadyr"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/pyldin601/termtick"
+readme = "README.md"
+keywords = ["terminal", "pty", "sound", "cli", "ai"]
+categories = ["command-line-utilities", "multimedia::audio"]
+exclude = [".github/", ".idea/"]
 
 [dependencies]
 anyhow = "1.0.105"
 crossterm = "0.29"
+libc = "0.2"
 portable-pty = "0.9"
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
 signal-hook = "0.4"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
