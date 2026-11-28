@@ -1,0 +1,20 @@
+# termtick
+
+Film-style sound feedback for AI agent CLIs. `termtick` runs a command in a pseudo-terminal, passes everything
+through unchanged, and plays soft synthesized ticks while new text appears.
+
+```sh
+cargo run --release -- claude
+cargo run --release -- --volume 0.2 codex
+```
+
+Options: `--volume <0.0-1.0>` (default 0.35, `0` disables audio), `--` to end termtick's own options.
+
+## Status
+
+Milestone 1 (macOS, Linux): PTY pass-through, raw mode with restore on exit, panic and SIGTERM/SIGHUP, resize
+forwarding, ~20 ticks/s rate-limited ticker. Ticks count printable characters outside escape sequences, so
+full-screen TUIs that redraw spinners still tick.
+
+Next: a virtual screen (`vt100`) so only changed cells tick; sounds for errors, finishing and waiting for input;
+sound packs (original sounds only); config file; Windows via ConPTY; per-agent timbres.

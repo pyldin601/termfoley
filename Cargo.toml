@@ -4,3 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anyhow = "1.0.105"
+crossterm = "0.29"
+portable-pty = "0.9"
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+signal-hook = "0.4"
