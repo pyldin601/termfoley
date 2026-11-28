@@ -3,6 +3,10 @@
 //! redraws). Milestone 1 heuristic; a virtual screen
 //! diff replaces it later.
 
+use std::time::Instant;
+
+use crate::echo::Echo;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
   Ground,
@@ -48,9 +52,16 @@ impl PrintableCounter {
     }
   }
 
-  /// Classifies `bytes`. State carries over between calls, so sequences split
-  /// across reads are handled.
+  /// Classifies `bytes` without any typed input to match.
+  #[cfg(test)]
   pub fn count(&mut self, bytes: &[u8]) -> Counts {
+    self.count_with_echo(bytes, &mut Echo::new(), Instant::now())
+  }
+
+  /// Classifies `bytes`, skipping characters and line feeds that are the echo of
+  /// what the user typed. State carries over between calls, so sequences split
+  /// across reads are handled.
+  pub fn count_with_echo(&mut self, bytes: &[u8], echo: &mut Echo, now: Instant) -> Counts {
     let mut n = Counts::default();
     for &b in bytes {
       if self.cr_pending && self.state == State::Ground && b != b'\r' {
@@ -63,10 +74,14 @@ impl PrintableCounter {
       self.state = match self.state {
         State::Ground => match b {
           0x1b => State::Escape,
-          // UTF-8 continuation bytes don't start a new character.
-          0x80..=0xbf => State::Ground,
+          // UTF-8 continuation bytes don't start a new character, but they are
+          // part of an echo.
+          0x80..=0xbf => {
+            echo.take_byte(b, now);
+            State::Ground
+          }
           0x21..=0x7e | 0xc0..=0xff => {
-            if !self.rewriting_line {
+            if !echo.take_byte(b, now) && !self.rewriting_line {
               n.chars += 1;
             }
             State::Ground
@@ -76,7 +91,9 @@ impl PrintableCounter {
             State::Ground
           }
           b'\n' => {
-            n.newlines += 1;
+            if !echo.take_newline(now) {
+              n.newlines += 1;
+            }
             self.rewriting_line = false;
             State::Ground
           }
@@ -178,6 +195,17 @@ mod tests {
     assert_eq!((n.cursor, n.returns), (7, 0));
     // Not cursor moves: colors, mode switches, keyboard protocol, erase.
     assert_eq!(c.count(b"\x1b[31m\x1b[?25l\x1b[>1u\x1b[<u\x1b[2K\x1b[1;20s").cursor, 0);
+  }
+
+  #[test]
+  fn skips_only_the_echo_of_typed_input() {
+    let mut c = PrintableCounter::new();
+    let mut echo = Echo::new();
+    let now = Instant::now();
+    echo.typed("ls é\r".as_bytes(), now);
+    // The shell echoes the typed line, then the command prints its output.
+    let n = c.count_with_echo("ls é\r\nfile.txt\r\n".as_bytes(), &mut echo, now);
+    assert_eq!((n.chars, n.newlines), (8, 1));
   }
 
   #[test]

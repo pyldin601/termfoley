@@ -17,8 +17,10 @@ const VARIANTS: usize = 8;
 const BASE_INTERVAL_MS: u64 = 50;
 const JITTER_MS: u64 = 14;
 
-/// Output arriving this soon after a keystroke is treated as the echo of the
-/// user's own typing (and the input box redraw) and stays silent.
+/// Output that moves the cursor this soon after a keystroke is treated as a TUI
+/// redrawing its input box (an echo too elaborate to match character by
+/// character) and stays silent. Plain echoes are skipped exactly instead; see
+/// `echo.rs`.
 const INPUT_ECHO_MS: u64 = 150;
 /// Shortest gap between two newline (or carriage return) sounds, so a multi-line
 /// redraw plays once.
@@ -64,13 +66,14 @@ impl Activity {
     self.last_input.store(self.now_ms() + 1, Ordering::Relaxed);
   }
 
-  /// Records what a chunk of output printed, unless it is likely an input echo.
+  /// Records what a chunk of output printed (with plain echoes already removed),
+  /// unless it is a redraw right after a keystroke.
   pub fn add(&self, c: Counts) {
     if c == Counts::default() {
       return;
     }
     let last = self.last_input.load(Ordering::Relaxed);
-    if last != 0 && self.now_ms() + 1 - last < INPUT_ECHO_MS {
+    if c.cursor > 0 && last != 0 && self.now_ms() + 1 - last < INPUT_ECHO_MS {
       return;
     }
     self.chars.fetch_add(c.chars, Ordering::Relaxed);
@@ -562,7 +565,7 @@ mod tests {
   }
 
   #[test]
-  fn output_right_after_input_is_muted() {
+  fn only_redraws_right_after_input_are_muted() {
     let a = Activity::new();
     a.add(counts(5, 1, 1, 2));
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 5);
@@ -570,13 +573,16 @@ mod tests {
     assert_eq!(a.returns.swap(0, Ordering::Relaxed), 1);
     assert_eq!(a.cursor.swap(0, Ordering::Relaxed), 2);
     a.input();
+    // A redraw (it moves the cursor) right after a keystroke is muted...
     a.add(counts(3, 1, 1, 2));
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 0);
-    assert_eq!(a.newlines.swap(0, Ordering::Relaxed), 0);
-    assert_eq!(a.returns.swap(0, Ordering::Relaxed), 0);
     assert_eq!(a.cursor.swap(0, Ordering::Relaxed), 0);
+    // ...but other output still sounds, even while the user types.
+    a.add(counts(6, 1, 0, 0));
+    assert_eq!(a.chars.swap(0, Ordering::Relaxed), 6);
+    assert_eq!(a.newlines.swap(0, Ordering::Relaxed), 1);
     thread::sleep(Duration::from_millis(INPUT_ECHO_MS + 20));
-    a.add(counts(4, 0, 0, 0));
+    a.add(counts(4, 0, 0, 1));
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 4);
   }
 

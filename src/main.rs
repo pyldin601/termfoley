@@ -1,11 +1,12 @@
 mod audio;
+mod echo;
 mod printable;
 mod terminal;
 
 use std::io::{Read, Write};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -229,10 +230,14 @@ fn run() -> Result<i32> {
 
   terminal::enter_raw().context("failed to switch the terminal to raw mode")?;
 
+  // What the user typed, so its echo in the output can be skipped.
+  let echo = Arc::new(Mutex::new(echo::Echo::new()));
+
   // Child output -> our stdout, counting printable characters for the ticker.
   let (done_tx, done_rx) = mpsc::channel::<()>();
   {
     let activity = activity.clone();
+    let echo = echo.clone();
     thread::spawn(move || {
       let mut stdout = std::io::stdout().lock();
       let mut counter = printable::PrintableCounter::new();
@@ -244,7 +249,11 @@ fn run() -> Result<i32> {
             if stdout.write_all(&buf[..n]).and_then(|_| stdout.flush()).is_err() {
               break;
             }
-            activity.add(counter.count(&buf[..n]));
+            let counts = match echo.lock() {
+              Ok(mut echo) => counter.count_with_echo(&buf[..n], &mut echo, Instant::now()),
+              Err(_) => counter.count_with_echo(&buf[..n], &mut echo::Echo::new(), Instant::now()),
+            };
+            activity.add(counts);
           }
         }
       }
@@ -261,7 +270,10 @@ fn run() -> Result<i32> {
       match stdin.read(&mut buf) {
         Ok(0) | Err(_) => break,
         Ok(n) => {
-          // Mark before forwarding so the echo that follows is already muted.
+          // Record before forwarding so the echo that follows is already expected.
+          if let Ok(mut echo) = echo.lock() {
+            echo.typed(&buf[..n], Instant::now());
+          }
           input_activity.input();
           if writer.write_all(&buf[..n]).and_then(|_| writer.flush()).is_err() {
             break;

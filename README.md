@@ -16,8 +16,9 @@ Options: `--sound <blip|teletype|click>` (default blip), `--newline <trill|low|c
 
 Milestone 1 (macOS, Linux): PTY pass-through, raw mode with restore on exit, panic and SIGTERM/SIGHUP, resize
 forwarding, ~20 ticks/s rate-limited ticker. Ticks count printable characters outside escape sequences, so
-full-screen TUIs that redraw spinners still tick. Output within 150 ms of a keystroke is treated as the echo of
-your typing and stays silent.
+full-screen TUIs that redraw spinners still tick. The echo of your typing is skipped character by character, so
+other output still sounds while you type. A redraw (output that moves the cursor) within 150 ms of a keystroke counts
+as a TUI redrawing its input box and stays silent.
 
 Next: a virtual screen (`vt100`) so only changed cells tick; sounds for errors, finishing and waiting for input;
 sound packs (original sounds only); config file; Windows via ConPTY; per-agent timbres.
