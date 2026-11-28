@@ -9,6 +9,7 @@ mod terminal;
 
 use std::ffi::{CStr, OsString};
 use std::io::{ErrorKind, IsTerminal, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -42,6 +43,10 @@ Options:
   -V, --version      show the version
 
 Example: termtick claude";
+
+/// Set in the environment of programs termtick runs, so a termtick started inside
+/// one knows another is already sounding its output.
+const NESTED_VAR: &str = "TERMTICK";
 
 /// After a termination signal the program gets this long to exit before the
 /// next, stronger signal is sent.
@@ -301,13 +306,68 @@ fn install_panic_hook() {
   }));
 }
 
+/// Whether this termtick runs inside another one.
+fn nested() -> bool {
+  std::env::var_os(NESTED_VAR).is_some_and(|v| !v.is_empty())
+}
+
+/// Keeps an outer termtick quiet while a nested `--preview` or `--demo` plays its
+/// own sounds, so they don't play twice. Ends the quiet on drop and on termination
+/// signals.
+struct OuterQuiet {
+  nested: bool,
+}
+
+impl OuterQuiet {
+  fn new() -> Result<Self> {
+    let nested = nested();
+    if nested {
+      write_stdout(printable::QUIET_ON);
+    }
+    let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP]).context("failed to install signal handlers")?;
+    thread::spawn(move || {
+      if let Some(signal) = signals.forever().next() {
+        if nested {
+          write_stdout(printable::QUIET_OFF);
+        }
+        // The demo may have been in the middle of a color.
+        write_stdout(b"\x1b[0m\n");
+        std::process::exit(128 + signal);
+      }
+    });
+    Ok(OuterQuiet { nested })
+  }
+}
+
+impl Drop for OuterQuiet {
+  fn drop(&mut self) {
+    if self.nested {
+      write_stdout(printable::QUIET_OFF);
+    }
+  }
+}
+
+fn write_stdout(bytes: &[u8]) {
+  let mut stdout = std::io::stdout().lock();
+  let _ = stdout.write_all(bytes).and_then(|_| stdout.flush());
+}
+
 fn run() -> Result<i32> {
   let opts = parse_args()?;
   if opts.preview {
+    let _quiet = OuterQuiet::new()?;
     return preview(&opts);
   }
   if opts.demo {
+    let _quiet = OuterQuiet::new()?;
     return demo(&opts);
+  }
+  if nested() {
+    // The outer termtick already sounds this program's output: just run it.
+    let err = std::process::Command::new(&opts.command[0])
+      .args(&opts.command[1..])
+      .exec();
+    return Err(err).with_context(|| format!("failed to start `{}`", opts.command[0].to_string_lossy()));
   }
   // Raw mode and keyboard forwarding need a real terminal; check before starting
   // the program so it is never left running without one.
@@ -335,6 +395,7 @@ fn run() -> Result<i32> {
     .context("failed to open a pseudo-terminal")?;
   let mut cmd = CommandBuilder::new(&opts.command[0]);
   cmd.args(&opts.command[1..]);
+  cmd.env(NESTED_VAR, "1");
   // portable-pty defaults to the home directory; keep the caller's directory.
   if let Ok(cwd) = std::env::current_dir() {
     cmd.cwd(cwd);

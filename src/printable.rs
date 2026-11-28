@@ -13,6 +13,14 @@ use crate::terminal::TerminalModes;
 
 /// At most this many CSI parameters are kept; later ones are ignored.
 const MAX_CSI_PARAMS: usize = 32;
+/// Longest OSC payload that is checked for a termtick command.
+const MAX_OSC: usize = 32;
+
+/// A private OSC sequence that tells an outer termtick to stay silent, sent by a
+/// nested `--demo` or `--preview` that plays its own sounds. Terminals ignore it.
+pub const QUIET_ON: &[u8] = b"\x1b]7770;termtick-quiet=1\x07";
+/// Ends `QUIET_ON`.
+pub const QUIET_OFF: &[u8] = b"\x1b]7770;termtick-quiet=0\x07";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
@@ -101,6 +109,11 @@ pub struct PrintableCounter {
   /// continuation bytes add to it. `None` when the current character isn't new text.
   code: Option<u32>,
   modes: TerminalModes,
+  /// The payload of the OSC sequence being read, while it is short enough to be a
+  /// termtick command.
+  osc: Option<Vec<u8>>,
+  /// A nested termtick asked for silence (`QUIET_ON`).
+  quiet: bool,
 }
 
 impl PrintableCounter {
@@ -113,6 +126,8 @@ impl PrintableCounter {
       csi: Csi::default(),
       code: None,
       modes: TerminalModes::new(),
+      osc: None,
+      quiet: false,
     }
   }
 
@@ -132,6 +147,7 @@ impl PrintableCounter {
   /// across reads are handled.
   pub fn count_with_echo(&mut self, bytes: &[u8], echo: &mut Echo, now: Instant) -> Counts {
     let mut n = Counts::default();
+    let was_quiet = self.quiet;
     for &b in bytes {
       if self.cr_pending && self.state == State::Ground && b != b'\r' {
         self.cr_pending = false;
@@ -142,7 +158,19 @@ impl PrintableCounter {
       }
       self.step(b, &mut n, echo, now);
     }
+    if was_quiet || self.quiet {
+      return Counts::default();
+    }
     n
+  }
+
+  /// An OSC sequence ended; act on it if it is a termtick command.
+  fn finish_osc(&mut self) {
+    match self.osc.take().as_deref() {
+      Some(b"7770;termtick-quiet=1") => self.quiet = true,
+      Some(b"7770;termtick-quiet=0") => self.quiet = false,
+      _ => {}
+    }
   }
 
   fn step(&mut self, b: u8, n: &mut Counts, echo: &mut Echo, now: Instant) {
@@ -154,6 +182,7 @@ impl PrintableCounter {
     match (b, self.state) {
       (0x18 | 0x1a, _) => {
         self.state = State::Ground;
+        self.osc = None;
         return;
       }
       (0x1b, State::Str) => {
@@ -209,13 +238,29 @@ impl PrintableCounter {
         }
       },
       State::Str => match b {
-        0x07 => State::Ground,
-        _ => State::Str,
+        0x07 => {
+          self.finish_osc();
+          State::Ground
+        }
+        _ => {
+          if let Some(osc) = &mut self.osc {
+            if osc.len() < MAX_OSC {
+              osc.push(b);
+            } else {
+              self.osc = None;
+            }
+          }
+          State::Str
+        }
       },
       State::StrEscape => match b {
-        b'\\' => State::Ground,
+        b'\\' => {
+          self.finish_osc();
+          State::Ground
+        }
         // Not ST: the string ended and a new escape sequence started.
         _ => {
+          self.osc = None;
           self.esc_intermediate = false;
           self.escape(b, n)
         }
@@ -249,7 +294,14 @@ impl PrintableCounter {
         self.csi = Csi::default();
         return State::Csi;
       }
-      b']' | b'P' | b'_' | b'^' | b'X' => return State::Str,
+      b']' => {
+        self.osc = Some(Vec::new());
+        return State::Str;
+      }
+      b'P' | b'_' | b'^' | b'X' => {
+        self.osc = None;
+        return State::Str;
+      }
       // DECSC / DECRC: save and restore the cursor position.
       b'7' | b'8' => self.cursor_moved(n),
       // DECKPAM / DECKPNM: application or normal keypad.
@@ -438,6 +490,20 @@ mod tests {
       PrintableCounter::new().count_with_echo(b"q", &mut echo, now).last_char,
       None
     );
+  }
+
+  #[test]
+  fn a_nested_termtick_can_ask_for_quiet() {
+    let mut c = PrintableCounter::new();
+    let mut quiet = QUIET_ON.to_vec();
+    quiet.extend_from_slice(b"text\n");
+    assert_eq!(c.count(&quiet), Counts::default());
+    assert_eq!(c.count(b"more text\n"), Counts::default());
+    assert_eq!(c.count(QUIET_OFF), Counts::default());
+    assert_eq!(c.count(b"back\n").chars, 4);
+    // Other OSC sequences, and ST as the terminator, work as before.
+    assert_eq!(c.count(b"\x1b]7770;other\x1b\\ok").chars, 2);
+    assert_eq!(c.count(b"\x1b]7770;termtick-quiet=1\x1b\\x").chars, 0);
   }
 
   #[test]

@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 - `--demo`: a scripted sci-fi hacking scene that shows off the sounds, with the
   hacker's typing silent like your own.
+- termtick inside termtick no longer plays every sound twice: the inner one runs
+  its command directly (it sees `TERMTICK=1`, which termtick now sets), and a
+  nested `--preview` or `--demo` keeps the outer one quiet while it plays.
 
 ## [0.1.0] - 2026-11-28
 

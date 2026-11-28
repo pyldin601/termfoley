@@ -93,6 +93,10 @@ termtick -- ls --color=always         # `--` ends termtick's own options
 termtick exits with the wrapped program's exit code, or with 128 + the signal number if a signal killed it, the way a
 shell reports it.
 
+termtick sets `TERMTICK=1` for the program it runs. A termtick started inside it, for example from a shell that
+already runs in termtick, runs its command directly, so the sounds don't play twice and the outer termtick's options
+apply. A nested `--preview` or `--demo` plays its own sounds and asks the outer termtick to stay quiet meanwhile.
+
 ### Options
 
 | Option | Values | Default | What it does |
