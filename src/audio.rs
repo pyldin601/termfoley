@@ -117,10 +117,10 @@ impl Sound {
 
   fn variants(self, rng: &mut Rng) -> Vec<Vec<f32>> {
     match self {
-      // Notes of a major pentatonic scale (C6 to D7), so random pitches never clash.
-      Sound::Blip => [1046.5, 1174.7, 1318.5, 1568.0, 1760.0, 2093.0, 2349.3]
+      // Notes of a major pentatonic scale (C7 to D8), so random pitches never clash.
+      Sound::Blip => [2093.0, 2349.3, 2637.0, 3136.0, 3520.0, 4186.0, 4698.6]
         .iter()
-        .map(|&f| synth_blip(f, 30.0))
+        .map(|&f| synth_blip(f, 22.0))
         .collect(),
       Sound::Teletype => (0..VARIANTS)
         .map(|_| {
@@ -150,8 +150,8 @@ fn synth_blip(freq: f32, len_ms: f32) -> Vec<f32> {
     .map(|i| {
       let t = i as f32 / sr;
       let env = (i as f32 / attack).min(1.0).min((len - i) as f32 / release);
-      let wave = (tau * freq * t).sin() + 0.18 * (tau * 3.0 * freq * t).sin();
-      wave * env * 0.38
+      let wave = (tau * freq * t).sin() + 0.08 * (tau * 3.0 * freq * t).sin();
+      wave * env * 0.30
     })
     .collect()
 }
