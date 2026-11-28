@@ -145,7 +145,7 @@ impl Sound {
   }
 }
 
-/// Waveform of the `low` newline beep. All but sine are band-limited (built from
+/// Waveform of the `trill` and `low` newline sounds. All but sine are band-limited (built from
 /// harmonics below Nyquist), so they stay clean instead of aliasing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wave {
@@ -159,10 +159,13 @@ pub enum Wave {
   Saw,
   /// Narrow 25% pulse: nasal, classic 8-bit.
   Pulse,
+  /// Bright and buzzy: equal-ish harmonics 1 to 4 (the 3rd strongest) and nothing
+  /// above, the spectrum of a classic sci-fi console tone.
+  Console,
 }
 
 impl Wave {
-  pub const NAMES: &'static str = "sine, square, triangle, saw, pulse";
+  pub const NAMES: &'static str = "console, sine, square, triangle, saw, pulse";
 
   pub fn parse(name: &str) -> Option<Wave> {
     match name {
@@ -171,6 +174,7 @@ impl Wave {
       "triangle" => Some(Wave::Triangle),
       "saw" => Some(Wave::Saw),
       "pulse" => Some(Wave::Pulse),
+      "console" => Some(Wave::Console),
       _ => None,
     }
   }
@@ -204,18 +208,20 @@ impl Wave {
       Wave::Saw => 1.0 / nf,
       // Fourier series of a pulse with duty 0.25 (sine part after a phase shift).
       Wave::Pulse => (std::f32::consts::PI * nf * 0.25).sin() / nf,
+      // Relative levels of 0, +1.3, +5.6 and +2.5 dB.
+      Wave::Console => [1.0, 1.16, 1.9, 1.33].get(n - 1).copied().unwrap_or(0.0),
     }
   }
 }
 
-/// A gated beep of any waveform, normalized to a loudness close to the sine blip
-/// (harmonic-rich shapes are scaled a little quieter since they sound louder).
-fn synth_wave(freq: f32, len_ms: f32, wave: Wave) -> Vec<f32> {
+/// A gated beep of any waveform with linear rise and fall, normalized to a loudness
+/// close to the sine blip (harmonic-rich shapes are scaled a little quieter since
+/// they sound louder).
+fn synth_wave(freq: f32, len_ms: f32, wave: Wave, attack_ms: f32, release_ms: f32) -> Vec<f32> {
   let sr = SAMPLE_RATE as f32;
   let len = (sr * len_ms / 1000.0) as usize;
-  // Soft trapezoid envelope (~18 ms rise, ~15 ms fall), like a console tone, not a click.
-  let attack = sr * 0.018;
-  let release = sr * 0.015;
+  let attack = sr * attack_ms / 1000.0;
+  let release = sr * release_ms / 1000.0;
   let tau = 2.0 * std::f32::consts::PI;
   let harmonics: Vec<(f32, f32)> = (1..)
     .map(|n| (n as f32 * freq, wave.harmonic(n)))
@@ -237,9 +243,26 @@ fn synth_wave(freq: f32, len_ms: f32, wave: Wave) -> Vec<f32> {
   out
 }
 
+/// Tone pulses of `on_ms` separated by `off_ms` of silence: a "brrr" trill.
+fn synth_trill(freq: f32, wave: Wave, pulses: usize, on_ms: f32, off_ms: f32) -> Vec<f32> {
+  let pulse = synth_wave(freq, on_ms, wave, 3.0, 3.0);
+  let gap = (SAMPLE_RATE as f32 * off_ms / 1000.0) as usize;
+  let mut out = Vec::new();
+  for i in 0..pulses {
+    if i > 0 {
+      out.extend(std::iter::repeat_n(0.0, gap));
+    }
+    out.extend_from_slice(&pulse);
+  }
+  out
+}
+
 /// The sound played when a new line starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Newline {
+  /// Two quick 440 Hz pulses (22 ms on, 20 ms off) in a buzzy waveform, a short
+  /// burst of the trilling tone of a classic sci-fi console.
+  Trill,
   /// One longer, low beep at 440 Hz, like a console acknowledging a line; its
   /// waveform is chosen separately.
   Low,
@@ -254,10 +277,11 @@ pub enum Newline {
 }
 
 impl Newline {
-  pub const NAMES: &'static str = "low, chirp, double, thunk, none";
+  pub const NAMES: &'static str = "trill, low, chirp, double, thunk, none";
 
   pub fn parse(name: &str) -> Option<Newline> {
     match name {
+      "trill" => Some(Newline::Trill),
       "low" => Some(Newline::Low),
       "chirp" => Some(Newline::Chirp),
       "double" => Some(Newline::Double),
@@ -269,7 +293,9 @@ impl Newline {
 
   fn samples(self, rng: &mut Rng, wave: Wave) -> Option<Vec<f32>> {
     match self {
-      Newline::Low => Some(synth_wave(440.0, 78.0, wave)),
+      Newline::Trill => Some(synth_trill(440.0, wave, 2, 22.0, 20.0)),
+      // Soft trapezoid envelope (~18 ms rise, ~15 ms fall): a tone, not a click.
+      Newline::Low => Some(synth_wave(440.0, 78.0, wave, 18.0, 15.0)),
       Newline::Chirp => Some(synth_sweep(3000.0, 6000.0, 38.0)),
       Newline::Double => {
         let mut out = synth_blip(5340.0, 16.0);

@@ -19,9 +19,10 @@ Runs <command> in a pseudo-terminal and plays soft ticks while it prints text.
 
 Options:
   --sound <name>     blip (default), teletype or click
-  --newline <name>   sound for a new line: low (default), chirp, double, thunk, none
-  --wave <name>      waveform of the low newline beep: sine (default), square,
-                     triangle, saw, pulse
+  --newline <name>   sound for a new line: trill (default), low, chirp, double,
+                     thunk, none
+  --wave <name>      waveform of the trill and low newline sounds: console
+                     (default), sine, square, triangle, saw, pulse
   --volume <0-1>     loudness, default 0.35; 0 turns sound off
   --preview          play a few seconds of the chosen sound and exit
 
@@ -40,8 +41,8 @@ fn parse_args() -> Result<Options> {
   let mut args = std::env::args().skip(1);
   let mut volume = 0.35;
   let mut sound = audio::Sound::Blip;
-  let mut newline = audio::Newline::Low;
-  let mut wave = audio::Wave::Sine;
+  let mut newline = audio::Newline::Trill;
+  let mut wave = audio::Wave::Console;
   let mut preview = false;
   let mut command = Vec::new();
   while let Some(arg) = args.next() {
