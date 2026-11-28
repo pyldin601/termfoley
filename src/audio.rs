@@ -260,7 +260,7 @@ fn synth_trill(freq: f32, wave: Wave, pulses: usize, on_ms: f32, off_ms: f32) ->
 /// The sound played when a new line starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Newline {
-  /// Two quick 440 Hz pulses (22 ms on, 20 ms off) in a buzzy waveform, a short
+  /// Two quick 900 Hz pulses (22 ms on, 20 ms off) in a buzzy waveform, a short
   /// burst of the trilling tone of a classic sci-fi console.
   Trill,
   /// One longer, low beep at 440 Hz, like a console acknowledging a line; its
@@ -293,7 +293,7 @@ impl Newline {
 
   fn samples(self, rng: &mut Rng, wave: Wave) -> Option<Vec<f32>> {
     match self {
-      Newline::Trill => Some(synth_trill(440.0, wave, 2, 22.0, 20.0)),
+      Newline::Trill => Some(synth_trill(900.0, wave, 2, 22.0, 20.0)),
       // Soft trapezoid envelope (~18 ms rise, ~15 ms fall): a tone, not a click.
       Newline::Low => Some(synth_wave(440.0, 78.0, wave, 18.0, 15.0)),
       Newline::Chirp => Some(synth_sweep(3000.0, 6000.0, 38.0)),
