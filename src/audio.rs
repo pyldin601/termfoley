@@ -392,6 +392,21 @@ enum Line {
   Return,
 }
 
+impl Line {
+  /// The character code of the control character.
+  fn code(self) -> u32 {
+    match self {
+      Line::Feed => u32::from(b'\n'),
+      Line::Return => u32::from(b'\r'),
+    }
+  }
+}
+
+/// The tick sound for character code `code`: variant `code % len`.
+fn tick(ticks: &[Vec<f32>], code: u32) -> &[f32] {
+  &ticks[code as usize % ticks.len()]
+}
+
 /// The line feed pitch is one step below the carriage return pitch.
 fn line_hz(return_hz: f32, line: Line) -> f32 {
   match line {
@@ -403,6 +418,9 @@ fn line_hz(return_hz: f32, line: Line) -> f32 {
 /// The sound played when a new line starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Newline {
+  /// The text sound picked by the control character's code, like any other
+  /// character: code 10 for a line feed, 13 for a carriage return.
+  Char,
   /// The cursor beep in steps of 180 Hz lower: 5.16 kHz for a carriage return and
   /// 4.98 kHz for a line feed, under the cursor's 5.34 kHz.
   Beep,
@@ -424,10 +442,11 @@ pub enum Newline {
 }
 
 impl Newline {
-  pub const NAMES: &'static str = "beep, trill, low, chirp, double, thunk, none";
+  pub const NAMES: &'static str = "char, beep, trill, low, chirp, double, thunk, none";
 
   pub fn parse(name: &str) -> Option<Newline> {
     match name {
+      "char" => Some(Newline::Char),
       "beep" => Some(Newline::Beep),
       "trill" => Some(Newline::Trill),
       "low" => Some(Newline::Low),
@@ -439,14 +458,16 @@ impl Newline {
     }
   }
 
-  /// The sound for `line`. `beep` and `trill` play their line feed 180 Hz below
-  /// their carriage return; the other sounds play their carriage return an octave up.
-  fn samples(self, rng: &mut Rng, wave: Wave, line: Line) -> Option<Vec<f32>> {
+  /// The sound for `line`. `char` plays the text sound in `ticks` for its code;
+  /// `beep` and `trill` play their line feed 180 Hz below their carriage return; the
+  /// other sounds play their carriage return an octave up.
+  fn samples(self, rng: &mut Rng, wave: Wave, ticks: &[Vec<f32>], line: Line) -> Option<Vec<f32>> {
     let pitch = match line {
       Line::Feed => 1.0,
       Line::Return => 2.0,
     };
     match self {
+      Newline::Char => Some(tick(ticks, line.code()).to_vec()),
       Newline::Beep => Some(synth_pulse_beep(line_hz(BEEP_RETURN_HZ, line))),
       Newline::Trill => Some(synth_trill(line_hz(TRILL_RETURN_HZ, line), wave, 2, 22.0, 20.0)),
       // Soft trapezoid envelope (~18 ms rise, ~15 ms fall): a tone, not a click.
@@ -552,8 +573,8 @@ pub fn start(
       let _ = activity.waker.set(thread::current());
       let mut synth_rng = Rng(SYNTH_SEED);
       let ticks = sound.variants(&mut synth_rng);
-      let newline_sound = newline.samples(&mut synth_rng, wave, Line::Feed);
-      let return_sound = newline.samples(&mut synth_rng, wave, Line::Return);
+      let newline_sound = newline.samples(&mut synth_rng, wave, &ticks, Line::Feed);
+      let return_sound = newline.samples(&mut synth_rng, wave, &ticks, Line::Return);
       let cursor_sound = cursor.samples();
       let mixer = sink.mixer();
       let play = |samples: &[f32], gain: f32| {
@@ -582,18 +603,24 @@ pub fn start(
           (false, true) => return_sound.as_ref(),
           _ => None,
         };
+        // Text ticks are a little louder in busier bursts.
+        let tick_gain = volume * (0.6 + 0.35 * (pending as f32 / 40.0).min(1.0));
         if let (Some(sound), true) = (line_sound, newline_due) {
-          play(sound, volume * 0.9);
+          // As loud as a text tick when it is one.
+          play(
+            sound,
+            if newline == Newline::Char {
+              tick_gain
+            } else {
+              volume * 0.9
+            },
+          );
           last_newline = Some(Instant::now());
           thread::sleep(Duration::from_millis(BASE_INTERVAL_MS));
         } else if pending > 0 {
           // The last character printed picks the sound, so the same character always
           // sounds the same. Faster text than the tick rate plays its latest character.
-          let code = activity.last_char.load(Ordering::Relaxed) as usize;
-          // Busier bursts sound a little louder.
-          let density = (pending as f32 / 40.0).min(1.0);
-          let gain = volume * (0.6 + 0.35 * density);
-          play(&ticks[code % ticks.len()], gain);
+          play(tick(&ticks, activity.last_char.load(Ordering::Relaxed)), tick_gain);
           thread::sleep(Duration::from_millis(BASE_INTERVAL_MS));
         } else {
           // Nothing to play: sleep until `Activity` wakes us. The timeout is only
@@ -656,6 +683,14 @@ mod tests {
     a.input();
     a.add(Counts { cursor: 1, ..text('y') });
     assert_eq!(a.last_char.load(Ordering::Relaxed), u32::from('x'));
+  }
+
+  #[test]
+  fn char_newline_plays_the_ticks_of_codes_10_and_13() {
+    let ticks = Sound::Blip.variants(&mut Rng(SYNTH_SEED));
+    let line = |l| Newline::Char.samples(&mut Rng(SYNTH_SEED), Wave::Console, &ticks, l);
+    assert_eq!(line(Line::Feed), Some(ticks[10].clone()));
+    assert_eq!(line(Line::Return), Some(ticks[1].clone()));
   }
 
   #[test]

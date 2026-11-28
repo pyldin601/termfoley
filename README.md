@@ -4,9 +4,9 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
 Film-style sound feedback for your terminal. `termtick` runs a program, such as an AI agent CLI like Claude Code,
-Codex or Aider, or just your shell, and plays soft computer-console sounds while it works: blips while text streams
-onto the screen, a short beep for each new line, and a higher one when the screen starts redrawing. It sounds like
-the computer terminals in old sci-fi films.
+Codex or Aider, or just your shell, and plays soft computer-console sounds while it works: blips while text and new
+lines stream onto the screen, and a beep when the screen starts redrawing. It sounds like the computer terminals in
+old sci-fi films.
 
 You can hear what an agent is doing without watching it: when it streams an answer, when it's busy redrawing its
 screen, and when it has gone quiet.
@@ -72,7 +72,7 @@ shell reports it.
 | Option | Values | Default | What it does |
 |---|---|---|---|
 | `--sound <name>` | `blip`, `teletype`, `click` | `blip` | Sound for new text. |
-| `--newline <name>` | `beep`, `trill`, `low`, `chirp`, `double`, `thunk`, `none` | `beep` | Sound for a new line. |
+| `--newline <name>` | `char`, `beep`, `trill`, `low`, `chirp`, `double`, `thunk`, `none` | `char` | Sound for a new line. `char` plays the text sound for the line feed or carriage return code, like any other character. |
 | `--wave <name>` | `console`, `sine`, `square`, `triangle`, `saw`, `pulse` | `console` | Waveform of the `trill` and `low` newline sounds. |
 | `--cursor <name>` | `pulse`, `none` | `pulse` | Sound played once when a program starts moving the cursor, as in a screen redraw. |
 | `--volume <0-1>` | number | `0.35` | Loudness. `0` turns sound off; termtick then only passes output through. |
@@ -85,8 +85,8 @@ shell reports it.
 | Event in the output | Default sound |
 |---|---|
 | New text | Short pure-tone blips at 4.3–5.7 kHz, at most 20 per second, evenly spaced, a little louder when text arrives faster. The character's code picks the blip, so the same character always sounds the same; text faster than that plays its latest character. |
-| Line feed | The cursor beep, a little lower: one 78 ms metallic beep at 4.98 kHz (`beep`). |
-| Carriage return without a line feed (spinners, progress bars) | The same beep at 5.16 kHz, 180 Hz above the line feed and 180 Hz below the cursor beep. `trill` plays 1.62 and 1.8 kHz; the other `--newline` sounds play one octave higher. |
+| Line feed | A blip like any other character, picked by its code (10): a long blip at 5.34 kHz. |
+| Carriage return without a line feed (spinners, progress bars) | The same for code 13: a short blip at 4.45 kHz. With `--newline beep`, the cursor beep a little lower (4.98 kHz for a line feed, 5.16 kHz for a carriage return); `trill` plays 1.62 and 1.8 kHz; the other `--newline` sounds play the carriage return one octave higher. |
 | Cursor movement (TUI redraws) | One metallic 5.3 kHz beep when a burst of cursor movement starts. A burst ends after 250 ms of quiet. |
 | Your own typing | Nothing. The echo of what you type is skipped. |
 
