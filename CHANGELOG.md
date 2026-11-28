@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- `--demo`: a scripted sci-fi hacking scene that shows off the sounds, with the
+  hacker's typing silent like your own.
+
 ## [0.1.0] - 2026-11-28
 
 First public version.

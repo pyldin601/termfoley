@@ -2,6 +2,7 @@
 //! sounds while it prints.
 
 mod audio;
+mod demo;
 mod echo;
 mod printable;
 mod terminal;
@@ -21,6 +22,7 @@ use signal_hook::iterator::Signals;
 const USAGE: &str = "\
 usage: termtick [options] [--] <command> [args...]
        termtick [options] --preview
+       termtick [options] --demo
 
 Runs <command> in a pseudo-terminal and plays soft computer sounds while it
 prints: blips for new text and new lines, and a beep when the screen starts
@@ -35,6 +37,7 @@ Options:
   --cursor <name>    sound when the cursor starts moving: pulse (default), none
   --volume <0-1>     loudness, default 0.35; 0 turns sound off
   --preview          play a short demo of the chosen sounds and exit
+  --demo             play a scripted sci-fi hacking scene with the sounds
   -h, --help         show this help
   -V, --version      show the version
 
@@ -57,6 +60,7 @@ struct Options {
   wave: audio::Wave,
   cursor: audio::Cursor,
   preview: bool,
+  demo: bool,
   command: Vec<OsString>,
 }
 
@@ -82,6 +86,7 @@ fn parse_args() -> Result<Options> {
     wave: audio::Wave::Console,
     cursor: audio::Cursor::Pulse,
     preview: false,
+    demo: false,
     command: Vec::new(),
   };
   while let Some(arg) = args.next() {
@@ -112,6 +117,7 @@ fn parse_args() -> Result<Options> {
       "--wave" => opts.wave = named(&mut args, flag, audio::Wave::NAMES, audio::Wave::parse)?,
       "--cursor" => opts.cursor = named(&mut args, flag, audio::Cursor::NAMES, audio::Cursor::parse)?,
       "--preview" => opts.preview = true,
+      "--demo" => opts.demo = true,
       "--" => break,
       other if other.starts_with('-') && other.len() > 1 => {
         bail!("unknown option `{other}` (put `--` before a command that starts with `-`)\n\n{USAGE}");
@@ -123,10 +129,13 @@ fn parse_args() -> Result<Options> {
     }
   }
   opts.command.extend(args);
-  if opts.preview && !opts.command.is_empty() {
-    bail!("--preview doesn't run a command");
+  if opts.preview && opts.demo {
+    bail!("choose either --preview or --demo");
   }
-  if !opts.preview && opts.command.is_empty() {
+  if (opts.preview || opts.demo) && !opts.command.is_empty() {
+    bail!("--preview and --demo don't run a command");
+  }
+  if !opts.preview && !opts.demo && opts.command.is_empty() {
     bail!("{USAGE}");
   }
   Ok(opts)
@@ -227,6 +236,25 @@ fn preview(opts: &Options) -> Result<i32> {
   Ok(0)
 }
 
+/// Plays the scripted hacking scene with the chosen sounds. With `--volume 0` it
+/// plays silently.
+fn demo(opts: &Options) -> Result<i32> {
+  let activity = audio::Activity::new();
+  let handle = if opts.volume > 0.0 {
+    Some(start_audio(&activity, opts)?)
+  } else {
+    None
+  };
+  let result = demo::run(&activity);
+  // Let the last sounds finish.
+  thread::sleep(Duration::from_millis(400));
+  activity.stop();
+  if let Some(handle) = handle {
+    let _ = handle.join();
+  }
+  result.map(|()| 0)
+}
+
 /// Sends `signal` to the program's whole process group. The program runs in its
 /// own session, so its pid is the group id.
 fn signal_child_group(pgid: i32, signal: i32) {
@@ -277,6 +305,9 @@ fn run() -> Result<i32> {
   let opts = parse_args()?;
   if opts.preview {
     return preview(&opts);
+  }
+  if opts.demo {
+    return demo(&opts);
   }
   // Raw mode and keyboard forwarding need a real terminal; check before starting
   // the program so it is never left running without one.

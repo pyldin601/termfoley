@@ -75,6 +75,7 @@ containers may need the `libasound2` package.
 ```sh
 termtick [options] [--] <command> [args...]
 termtick [options] --preview
+termtick [options] --demo
 ```
 
 Examples:
@@ -85,6 +86,7 @@ termtick codex                        # any other CLI works the same way
 termtick --volume 0.2 aider           # quieter
 termtick --sound teletype zsh         # a mechanical teleprinter instead of beeps
 termtick --preview                    # hear the sounds without running anything
+termtick --demo                       # a scripted sci-fi hacking scene
 termtick -- ls --color=always         # `--` ends termtick's own options
 ```
 
@@ -101,6 +103,7 @@ shell reports it.
 | `--cursor <name>` | `pulse`, `none` | `pulse` | Sound played once when a program starts moving the cursor, as in a screen redraw. |
 | `--volume <0-1>` | number | `0.35` | Loudness. `0` turns sound off; termtick then only passes output through. |
 | `--preview` | | | Plays a short simulated session with the chosen sounds, then exits. |
+| `--demo` | | | Plays a scripted scene of a hacker breaking into a fictional military network, about 45 seconds. The hacker's typing is skipped like your own echo, so it stays silent. |
 | `-h`, `--help` | | | Shows help. |
 | `-V`, `--version` | | | Shows the version. |
 
