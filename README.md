@@ -1,24 +1,153 @@
 # termtick
 
-Film-style sound feedback for AI agent CLIs. `termtick` runs a command in a pseudo-terminal, passes everything
-through unchanged, and plays soft synthesized ticks while new text appears.
+[![CI](https://github.com/pyldin601/termtick/actions/workflows/ci.yml/badge.svg)](https://github.com/pyldin601/termtick/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+
+Film-style sound feedback for your terminal. `termtick` runs a program, such as an AI agent CLI like Claude Code,
+Codex or Aider, or just your shell, and plays soft computer-console sounds while it works: blips while text streams
+onto the screen, a short trill for each new line, and a beep when the screen starts redrawing. It sounds like the
+computer terminals in old sci-fi films.
+
+You can hear what an agent is doing without watching it: when it streams an answer, when it's busy redrawing its
+screen, and when it has gone quiet.
 
 ```sh
-cargo run --release -- claude
-cargo run --release -- --volume 0.2 codex
+termtick claude
 ```
 
-Options: `--sound <blip|teletype|click>` (default blip), `--newline <trill|low|chirp|double|thunk|none>` (default trill, two buzzy 900 Hz pulses), `--wave <console|sine|square|triangle|saw|pulse>` (shape of the trill and low sounds, default console), `--cursor <pulse|none>` (a 5.3 kHz beep played once when the cursor starts moving, as in a screen redraw; default pulse). A carriage return without a new line, as in a spinner or progress bar, plays the newline sound one octave higher.
-`--volume <0.0-1.0>` (default 0.35, `0` disables audio),
-`--preview` to hear the chosen sound without running anything, `--` to end termtick's own options.
+termtick doesn't change anything you see. It sits between your terminal and the program, passes the program's output
+through unchanged and only listens.
 
-## Status
+## Install
 
-Milestone 1 (macOS, Linux): PTY pass-through, raw mode with restore on exit, panic and SIGTERM/SIGHUP, resize
-forwarding, ~20 ticks/s rate-limited ticker. Ticks count printable characters outside escape sequences, so
-full-screen TUIs that redraw spinners still tick. The echo of your typing is skipped character by character, so
-other output still sounds while you type. A redraw (output that moves the cursor) within 150 ms of a keystroke counts
-as a TUI redrawing its input box and stays silent.
+You need Rust 1.88 or newer ([rustup.rs](https://rustup.rs)).
 
-Next: a virtual screen (`vt100`) so only changed cells tick; sounds for errors, finishing and waiting for input;
-sound packs (original sounds only); config file; Windows via ConPTY; per-agent timbres.
+```sh
+cargo install --git https://github.com/pyldin601/termtick
+```
+
+Or from a clone:
+
+```sh
+git clone https://github.com/pyldin601/termtick
+cd termtick
+cargo install --path .
+```
+
+On **Linux**, audio goes through ALSA, so building needs its development headers and `pkg-config`:
+
+```sh
+sudo apt install libasound2-dev pkg-config   # Debian, Ubuntu
+sudo dnf install alsa-lib-devel pkgconf      # Fedora
+```
+
+The built binary links to the ALSA runtime library (`libasound.so.2`). Desktop Linux systems have it; minimal
+containers may need the `libasound2` package.
+
+**macOS** needs nothing extra. **Windows** isn't supported yet.
+
+## Usage
+
+```sh
+termtick [options] [--] <command> [args...]
+termtick [options] --preview
+```
+
+Examples:
+
+```sh
+termtick claude                       # Claude Code with sound
+termtick codex                        # any other CLI works the same way
+termtick --volume 0.2 aider           # quieter
+termtick --sound teletype zsh         # a mechanical teleprinter instead of beeps
+termtick --preview                    # hear the sounds without running anything
+termtick -- ls --color=always         # `--` ends termtick's own options
+```
+
+termtick exits with the wrapped program's exit code, or with 128 + the signal number if a signal killed it, the way a
+shell reports it.
+
+### Options
+
+| Option | Values | Default | What it does |
+|---|---|---|---|
+| `--sound <name>` | `blip`, `teletype`, `click` | `blip` | Sound for new text. |
+| `--newline <name>` | `trill`, `low`, `chirp`, `double`, `thunk`, `none` | `trill` | Sound for a new line. |
+| `--wave <name>` | `console`, `sine`, `square`, `triangle`, `saw`, `pulse` | `console` | Waveform of the `trill` and `low` newline sounds. |
+| `--cursor <name>` | `pulse`, `none` | `pulse` | Sound played once when a program starts moving the cursor, as in a screen redraw. |
+| `--volume <0-1>` | number | `0.35` | Loudness. `0` turns sound off; termtick then only passes output through. |
+| `--preview` | | | Plays a short simulated session with the chosen sounds, then exits. |
+| `-h`, `--help` | | | Shows help. |
+| `-V`, `--version` | | | Shows the version. |
+
+### What you hear
+
+| Event in the output | Default sound |
+|---|---|
+| New text | Short pure-tone blips at 4.3–5.7 kHz, at most about 20 per second, a little louder when text arrives faster. |
+| Line feed | Two quick buzzy pulses at 900 Hz (`trill`). |
+| Carriage return without a line feed (spinners, progress bars) | The newline sound one octave higher. |
+| Cursor movement (TUI redraws) | One metallic 5.3 kHz beep when a burst of cursor movement starts. A burst ends after 250 ms of quiet. |
+| Your own typing | Nothing. The echo of what you type is skipped. |
+
+All sounds are synthesized in code when termtick starts. There are no audio files, and nothing is sampled from a film
+or a game.
+
+## How it works
+
+1. **Pseudo-terminal.** termtick starts the program in a pseudo-terminal
+   ([portable-pty](https://crates.io/crates/portable-pty)), switches your terminal to raw mode and forwards
+   keystrokes, output and window resizes. It keeps track of the terminal modes the program switches on (alternate
+   screen, hidden cursor, mouse reporting, bracketed paste, keyboard protocols). When the program exits, even after a
+   crash, termtick switches off exactly the ones that are still on and restores your terminal. If termtick itself
+   gets SIGTERM, SIGHUP, SIGINT or SIGQUIT, it hangs up the program's process group, then sends SIGTERM and SIGKILL if
+   the program is still running 2 seconds later.
+2. **Classifying output.** A small state machine reads the output byte by byte. It skips escape sequences and sorts
+   what's left into new text, line feeds, carriage returns without a line feed, and cursor-positioning sequences.
+   Characters that rewrite a line after a bare carriage return count as an in-place update, not new text.
+3. **Skipping your echo.** termtick remembers what you type for up to a second and skips it when the program echoes
+   it back, character by character. Output from the program itself still sounds while you type. A redraw that moves the
+   cursor within 150 ms of a keystroke, such as a TUI redrawing its input box, stays silent.
+4. **Audio.** One audio thread ([rodio](https://crates.io/crates/rodio)) keeps the output device open and plays sounds
+   synthesized into memory at startup, so each one starts with low latency. Blips are rate-limited and jittered so
+   fast output sounds busy but not like a buzz. If there's no audio device, termtick keeps working silently.
+
+## Limitations
+
+- **Full-screen TUIs redraw a lot.** Programs like Claude Code redraw parts of their screen many times a second.
+  termtick can't yet tell redrawn text from new text, so redraws can trigger blips. The planned fix is a virtual
+  screen that sounds only for cells that actually changed.
+- **No Windows support yet.** That needs ConPTY.
+- termtick needs to run in a real terminal; it doesn't work with stdin redirected from a file or pipe.
+
+## Roadmap
+
+- A virtual screen ([vt100](https://crates.io/crates/vt100)) so only real changes make sound.
+- Sounds for errors, for finishing and for waiting on your input.
+- A config file, and sound packs (original sounds only).
+- A different timbre per agent, so you can tell several parallel agents apart by ear.
+- Windows via ConPTY, and prebuilt binaries.
+
+## Contributing
+
+Issues and pull requests are welcome. Before you open a pull request, run:
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Any new sounds must be original: synthesized or recorded by you, not taken from films, games or other products.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <http://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as
+defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

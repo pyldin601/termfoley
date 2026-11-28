@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - unreleased
+
+First public version.
+
+- Runs any command in a pseudo-terminal with transparent pass-through, raw mode
+  and window-resize forwarding.
+- Tracks the terminal modes the program switches on and resets exactly those at
+  exit, including after a crash or a panic.
+- On SIGTERM, SIGHUP, SIGINT or SIGQUIT, hangs up the program's process group and
+  escalates to SIGTERM and SIGKILL after a grace period.
+- Exits with the program's exit code, or 128 + the signal number.
+- Synthesized sounds, no audio files: `blip`, `teletype` and `click` for new text;
+  `trill`, `low`, `chirp`, `double` and `thunk` for new lines, with selectable
+  waveforms; the newline sound an octave higher for carriage returns without a
+  line feed; a one-shot `pulse` when a program starts moving the cursor.
+- Skips the terminal echo of your own typing; mutes input-box redraws right
+  after a keystroke.
+- `--preview` to audition the sounds without running a program.
