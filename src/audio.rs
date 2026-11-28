@@ -7,6 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rodio::buffer::SamplesBuffer;
+
+use crate::printable::Counts;
 use rodio::{DeviceSinkBuilder, nz};
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -20,12 +22,16 @@ const JITTER_MS: u64 = 14;
 const INPUT_ECHO_MS: u64 = 150;
 /// Shortest gap between two newline sounds, so a multi-line redraw plays once.
 const NEWLINE_INTERVAL_MS: u64 = 120;
+/// Shortest gap between two line-rewrite sounds: the slow "processing" pulse of a
+/// console, so a fast spinner doesn't chatter.
+const REWRITE_INTERVAL_MS: u64 = 170;
 
 /// Shared state between the input and output threads and the audio thread.
 #[derive(Clone)]
 pub struct Activity {
   chars: Arc<AtomicUsize>,
   newlines: Arc<AtomicUsize>,
+  rewrite_chars: Arc<AtomicUsize>,
   stop: Arc<AtomicBool>,
   started: Instant,
   /// Milliseconds since `started` of the last keystroke, plus one; 0 means none yet.
@@ -37,6 +43,7 @@ impl Activity {
     Activity {
       chars: Arc::new(AtomicUsize::new(0)),
       newlines: Arc::new(AtomicUsize::new(0)),
+      rewrite_chars: Arc::new(AtomicUsize::new(0)),
       stop: Arc::new(AtomicBool::new(false)),
       started: Instant::now(),
       last_input: Arc::new(AtomicU64::new(0)),
@@ -52,18 +59,18 @@ impl Activity {
     self.last_input.store(self.now_ms() + 1, Ordering::Relaxed);
   }
 
-  /// Records newly printed characters and line feeds, unless they are likely an
-  /// input echo.
-  pub fn add(&self, chars: usize, newlines: usize) {
-    if chars == 0 && newlines == 0 {
+  /// Records what a chunk of output printed, unless it is likely an input echo.
+  pub fn add(&self, c: Counts) {
+    if c == Counts::default() {
       return;
     }
     let last = self.last_input.load(Ordering::Relaxed);
     if last != 0 && self.now_ms() + 1 - last < INPUT_ECHO_MS {
       return;
     }
-    self.chars.fetch_add(chars, Ordering::Relaxed);
-    self.newlines.fetch_add(newlines, Ordering::Relaxed);
+    self.chars.fetch_add(c.chars, Ordering::Relaxed);
+    self.newlines.fetch_add(c.newlines, Ordering::Relaxed);
+    self.rewrite_chars.fetch_add(c.rewrite_chars, Ordering::Relaxed);
   }
 
   pub fn stop(&self) {
@@ -218,29 +225,99 @@ impl Wave {
 /// close to the sine blip (harmonic-rich shapes are scaled a little quieter since
 /// they sound louder).
 fn synth_wave(freq: f32, len_ms: f32, wave: Wave, attack_ms: f32, release_ms: f32) -> Vec<f32> {
+  let harmonics: Vec<(f32, f32)> = (1..)
+    .map(|n| (n as f32 * freq, wave.harmonic(n)))
+    .take_while(|&(f, _)| f < SAMPLE_RATE as f32 * 0.45)
+    .filter(|&(_, a)| a != 0.0)
+    .collect();
+  let rms = if wave == Wave::Sine { 0.21 } else { 0.15 };
+  synth_partials(&harmonics, len_ms, attack_ms, release_ms, rms)
+}
+
+/// A gated sum of sine partials `(freq, amplitude)` with linear rise and fall,
+/// scaled to the given RMS loudness.
+fn synth_partials(partials: &[(f32, f32)], len_ms: f32, attack_ms: f32, release_ms: f32, rms: f32) -> Vec<f32> {
   let sr = SAMPLE_RATE as f32;
   let len = (sr * len_ms / 1000.0) as usize;
   let attack = sr * attack_ms / 1000.0;
   let release = sr * release_ms / 1000.0;
   let tau = 2.0 * std::f32::consts::PI;
-  let harmonics: Vec<(f32, f32)> = (1..)
-    .map(|n| (n as f32 * freq, wave.harmonic(n)))
-    .take_while(|&(f, _)| f < sr * 0.45)
-    .filter(|&(_, a)| a != 0.0)
-    .collect();
   let mut out: Vec<f32> = (0..len)
     .map(|i| {
       let t = i as f32 / sr;
       let env = (i as f32 / attack).min(1.0).min((len - i) as f32 / release);
-      harmonics.iter().map(|&(f, a)| (tau * f * t).sin() * a).sum::<f32>() * env
+      partials.iter().map(|&(f, a)| (tau * f * t).sin() * a).sum::<f32>() * env
     })
     .collect();
-  let rms = (out.iter().map(|s| s * s).sum::<f32>() / len as f32).sqrt();
-  let target = if wave == Wave::Sine { 0.21 } else { 0.15 };
-  if rms > 0.0 {
-    out.iter_mut().for_each(|s| *s *= target / rms);
+  let actual = (out.iter().map(|s| s * s).sum::<f32>() / len as f32).sqrt();
+  if actual > 0.0 {
+    out.iter_mut().for_each(|s| *s *= rms / actual);
   }
   out
+}
+
+/// The sound played when an existing line changes in place (spinners, progress
+/// bars, status redraws). All are lower and duller than the text blips.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineRewrite {
+  /// Two low tones sounding together (504 + 645 Hz), a console "processing" pulse.
+  Dual,
+  /// A soft 440 Hz sine with slow edges.
+  Hum,
+  /// A dull cluster of low tones (700-1300 Hz), like a muffled readout.
+  Murmur,
+  /// The newline trill's pulses, darker: only the two lowest harmonics of 900 Hz.
+  SoftTrill,
+  /// No sound for line rewrites.
+  None,
+}
+
+impl LineRewrite {
+  pub const NAMES: &'static str = "dual, hum, murmur, soft-trill, none";
+
+  pub fn name(self) -> &'static str {
+    match self {
+      LineRewrite::Dual => "dual",
+      LineRewrite::Hum => "hum",
+      LineRewrite::Murmur => "murmur",
+      LineRewrite::SoftTrill => "soft-trill",
+      LineRewrite::None => "none",
+    }
+  }
+
+  pub fn parse(name: &str) -> Option<LineRewrite> {
+    match name {
+      "dual" => Some(LineRewrite::Dual),
+      "hum" => Some(LineRewrite::Hum),
+      "murmur" => Some(LineRewrite::Murmur),
+      "soft-trill" => Some(LineRewrite::SoftTrill),
+      "none" => Some(LineRewrite::None),
+      _ => None,
+    }
+  }
+
+  fn samples(self) -> Option<Vec<f32>> {
+    // Quieter than the text blips (RMS ~0.21) so redraws stay in the background.
+    match self {
+      LineRewrite::Dual => Some(synth_partials(&[(504.0, 1.0), (645.0, 0.63)], 60.0, 5.0, 8.0, 0.12)),
+      LineRewrite::Hum => Some(synth_partials(&[(440.0, 1.0)], 55.0, 12.0, 12.0, 0.12)),
+      LineRewrite::Murmur => Some(synth_partials(
+        &[(703.0, 1.0), (832.0, 0.56), (973.0, 0.63), (1324.0, 0.5)],
+        43.0,
+        4.0,
+        8.0,
+        0.10,
+      )),
+      LineRewrite::SoftTrill => {
+        let pulse = synth_partials(&[(900.0, 1.0), (1800.0, 0.5)], 22.0, 3.0, 3.0, 0.11);
+        let mut out = pulse.clone();
+        out.extend(std::iter::repeat_n(0.0, (SAMPLE_RATE as usize) * 20 / 1000));
+        out.extend(pulse);
+        Some(out)
+      }
+      LineRewrite::None => None,
+    }
+  }
 }
 
 /// Tone pulses of `on_ms` separated by `off_ms` of silence: a "brrr" trill.
@@ -382,6 +459,7 @@ pub fn start(
   sound: Sound,
   newline: Newline,
   wave: Wave,
+  rewrite: LineRewrite,
 ) -> Option<thread::JoinHandle<()>> {
   let mut sink = match DeviceSinkBuilder::open_default_sink() {
     Ok(sink) => sink,
@@ -398,6 +476,7 @@ pub fn start(
       let mut rng = Rng::seeded();
       let ticks = sound.variants(&mut rng);
       let newline_sound = newline.samples(&mut rng, wave);
+      let rewrite_sound = rewrite.samples();
       let mixer = sink.mixer();
       let play = |samples: &[f32], gain: f32| {
         let samples: Vec<f32> = samples.iter().map(|s| s * gain).collect();
@@ -405,16 +484,25 @@ pub fn start(
       };
       let mut last = usize::MAX;
       let mut last_newline: Option<Instant> = None;
+      let mut last_rewrite: Option<Instant> = None;
+      let due = |last: Option<Instant>, ms: u64| last.is_none_or(|t| t.elapsed() >= Duration::from_millis(ms));
 
       while !activity.stop.load(Ordering::Relaxed) {
         let pending = activity.chars.swap(0, Ordering::Relaxed);
         let lines = activity.newlines.swap(0, Ordering::Relaxed);
-        let newline_due = last_newline.is_none_or(|t| t.elapsed() >= Duration::from_millis(NEWLINE_INTERVAL_MS));
-        if let (Some(nl), true, true) = (&newline_sound, lines > 0, newline_due) {
+        let rewritten = activity.rewrite_chars.swap(0, Ordering::Relaxed);
+        if let (Some(nl), true, true) = (&newline_sound, lines > 0, due(last_newline, NEWLINE_INTERVAL_MS)) {
           // The line sound takes this slot instead of a character tick.
           play(nl, volume * 0.9);
           last_newline = Some(Instant::now());
           thread::sleep(Duration::from_millis(BASE_INTERVAL_MS));
+        } else if pending == 0 && rewritten > 0 {
+          // Rewrites are rate-limited on their own; ones that arrive too soon are dropped.
+          if let (Some(rw), true) = (&rewrite_sound, due(last_rewrite, REWRITE_INTERVAL_MS)) {
+            play(rw, volume);
+            last_rewrite = Some(Instant::now());
+            thread::sleep(Duration::from_millis(BASE_INTERVAL_MS));
+          }
         } else if pending > 0 {
           // Avoid repeating the same variant twice in a row.
           let mut idx = (rng.next_u64() as usize) % ticks.len();
@@ -445,15 +533,20 @@ mod tests {
   #[test]
   fn output_right_after_input_is_muted() {
     let a = Activity::new();
-    a.add(5, 1);
+    let c = |chars, newlines| Counts {
+      chars,
+      newlines,
+      rewrite_chars: 0,
+    };
+    a.add(c(5, 1));
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 5);
     assert_eq!(a.newlines.swap(0, Ordering::Relaxed), 1);
     a.input();
-    a.add(3, 1);
+    a.add(c(3, 1));
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 0);
     assert_eq!(a.newlines.swap(0, Ordering::Relaxed), 0);
     thread::sleep(Duration::from_millis(INPUT_ECHO_MS + 20));
-    a.add(4, 0);
+    a.add(c(4, 0));
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 4);
   }
 }

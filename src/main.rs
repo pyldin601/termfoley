@@ -8,6 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use printable::Counts;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use signal_hook::consts::{SIGHUP, SIGTERM, SIGWINCH};
 use signal_hook::iterator::Signals;
@@ -23,6 +24,8 @@ Options:
                      thunk, none
   --wave <name>      waveform of the trill and low newline sounds: console
                      (default), sine, square, triangle, saw, pulse
+  --rewrite <name>   sound when a line changes in place (spinners, progress):
+                     dual (default), hum, murmur, soft-trill, none
   --volume <0-1>     loudness, default 0.35; 0 turns sound off
   --preview          play a few seconds of the chosen sound and exit
 
@@ -33,6 +36,7 @@ struct Options {
   sound: audio::Sound,
   newline: audio::Newline,
   wave: audio::Wave,
+  rewrite: audio::LineRewrite,
   preview: bool,
   command: Vec<String>,
 }
@@ -43,6 +47,7 @@ fn parse_args() -> Result<Options> {
   let mut sound = audio::Sound::Blip;
   let mut newline = audio::Newline::Trill;
   let mut wave = audio::Wave::Console;
+  let mut rewrite = audio::LineRewrite::Dual;
   let mut preview = false;
   let mut command = Vec::new();
   while let Some(arg) = args.next() {
@@ -74,6 +79,11 @@ fn parse_args() -> Result<Options> {
         wave = audio::Wave::parse(&name)
           .with_context(|| format!("unknown waveform `{name}`; choose one of: {}", audio::Wave::NAMES))?;
       }
+      "--rewrite" => {
+        let name = args.next().context("--rewrite needs a value")?;
+        rewrite = audio::LineRewrite::parse(&name)
+          .with_context(|| format!("unknown rewrite sound `{name}`; choose one of: {}", audio::LineRewrite::NAMES))?;
+      }
       "--preview" => preview = true,
       "--" => {
         command.extend(args.by_ref());
@@ -92,6 +102,7 @@ fn parse_args() -> Result<Options> {
     sound,
     newline,
     wave,
+    rewrite,
     preview,
     command,
   })
@@ -110,23 +121,47 @@ fn terminal_size() -> PtySize {
 /// Plays the chosen sounds against simulated lines of streaming text.
 fn preview(opts: &Options) -> Result<i32> {
   let activity = audio::Activity::new();
-  let handle = audio::start(activity.clone(), opts.volume.max(0.05), opts.sound, opts.newline, opts.wave)
+  let handle = audio::start(
+    activity.clone(),
+    opts.volume.max(0.05),
+    opts.sound,
+    opts.newline,
+    opts.wave,
+    opts.rewrite,
+  )
     .context("no audio output")?;
   let name = |d: &dyn std::fmt::Debug| format!("{d:?}").to_lowercase();
   println!(
-    "termtick: previewing sound `{}`, newline `{}`, wave `{}`",
+    "termtick: previewing sound `{}`, newline `{}`, wave `{}`, rewrite `{}`",
     name(&opts.sound),
     name(&opts.newline),
-    name(&opts.wave)
+    name(&opts.wave),
+    opts.rewrite.name()
   );
+  let text = |chars, newlines| Counts {
+    chars,
+    newlines,
+    rewrite_chars: 0,
+  };
   // Line lengths in characters; text streams at roughly 250 characters per second.
   for (i, len) in [48usize, 22, 63, 35, 57, 12, 41, 70].into_iter().enumerate() {
     for _ in 0..len / 4 {
-      activity.add(4, 0);
+      activity.add(text(4, 0));
       thread::sleep(Duration::from_millis(16));
     }
-    activity.add(0, 1);
+    activity.add(text(0, 1));
     thread::sleep(Duration::from_millis(if i % 3 == 2 { 600 } else { 160 }));
+    // After a few lines, a spinner rewrites its line every 80 ms for 1.5 s.
+    if i == 2 {
+      for _ in 0..19 {
+        activity.add(Counts {
+          rewrite_chars: 10,
+          ..Counts::default()
+        });
+        thread::sleep(Duration::from_millis(80));
+      }
+      thread::sleep(Duration::from_millis(300));
+    }
   }
   thread::sleep(Duration::from_millis(300));
   activity.stop();
@@ -162,7 +197,14 @@ fn run() -> Result<i32> {
 
   let activity = audio::Activity::new();
   let audio_thread = if opts.volume > 0.0 {
-    audio::start(activity.clone(), opts.volume, opts.sound, opts.newline, opts.wave)
+    audio::start(
+      activity.clone(),
+      opts.volume,
+      opts.sound,
+      opts.newline,
+      opts.wave,
+      opts.rewrite,
+    )
   } else {
     None
   };
@@ -187,8 +229,7 @@ fn run() -> Result<i32> {
             if stdout.write_all(&buf[..n]).and_then(|_| stdout.flush()).is_err() {
               break;
             }
-            let counts = counter.count(&buf[..n]);
-            activity.add(counts.chars, counts.newlines);
+            activity.add(counter.count(&buf[..n]));
           }
         }
       }
