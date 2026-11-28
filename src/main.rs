@@ -8,7 +8,6 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use printable::Counts;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use signal_hook::consts::{SIGHUP, SIGTERM, SIGWINCH};
 use signal_hook::iterator::Signals;
@@ -24,8 +23,8 @@ Options:
                      thunk, none
   --wave <name>      waveform of the trill and low newline sounds: console
                      (default), sine, square, triangle, saw, pulse
-  --rewrite <name>   sound when a line changes in place (spinners, progress):
-                     dual (default), hum, murmur, soft-trill, none
+  --progress <name>  sound while the cursor moves or a line is rewritten in place
+                     (spinners, progress bars, thinking...): pulse (default), none
   --volume <0-1>     loudness, default 0.35; 0 turns sound off
   --preview          play a few seconds of the chosen sound and exit
 
@@ -36,7 +35,7 @@ struct Options {
   sound: audio::Sound,
   newline: audio::Newline,
   wave: audio::Wave,
-  rewrite: audio::LineRewrite,
+  progress: audio::Progress,
   preview: bool,
   command: Vec<String>,
 }
@@ -47,7 +46,7 @@ fn parse_args() -> Result<Options> {
   let mut sound = audio::Sound::Blip;
   let mut newline = audio::Newline::Trill;
   let mut wave = audio::Wave::Console;
-  let mut rewrite = audio::LineRewrite::Dual;
+  let mut progress = audio::Progress::Pulse;
   let mut preview = false;
   let mut command = Vec::new();
   while let Some(arg) = args.next() {
@@ -79,10 +78,10 @@ fn parse_args() -> Result<Options> {
         wave = audio::Wave::parse(&name)
           .with_context(|| format!("unknown waveform `{name}`; choose one of: {}", audio::Wave::NAMES))?;
       }
-      "--rewrite" => {
-        let name = args.next().context("--rewrite needs a value")?;
-        rewrite = audio::LineRewrite::parse(&name)
-          .with_context(|| format!("unknown rewrite sound `{name}`; choose one of: {}", audio::LineRewrite::NAMES))?;
+      "--progress" => {
+        let name = args.next().context("--progress needs a value")?;
+        progress = audio::Progress::parse(&name)
+          .with_context(|| format!("unknown progress sound `{name}`; choose one of: {}", audio::Progress::NAMES))?;
       }
       "--preview" => preview = true,
       "--" => {
@@ -102,7 +101,7 @@ fn parse_args() -> Result<Options> {
     sound,
     newline,
     wave,
-    rewrite,
+    progress,
     preview,
     command,
   })
@@ -118,7 +117,16 @@ fn terminal_size() -> PtySize {
   }
 }
 
-/// Plays the chosen sounds against simulated lines of streaming text.
+/// Simulates a spinner rewriting its line (one frame every 80 ms) for `ms`.
+fn preview_thinking(activity: &audio::Activity, ms: u64) {
+  for _ in 0..ms / 80 {
+    activity.add(0, 0, 1);
+    thread::sleep(Duration::from_millis(80));
+  }
+}
+
+/// Plays the chosen sounds against a simulated agent: thinking, then lines of
+/// streaming text, then thinking again.
 fn preview(opts: &Options) -> Result<i32> {
   let activity = audio::Activity::new();
   let handle = audio::start(
@@ -127,42 +135,28 @@ fn preview(opts: &Options) -> Result<i32> {
     opts.sound,
     opts.newline,
     opts.wave,
-    opts.rewrite,
+    opts.progress,
   )
-    .context("no audio output")?;
+  .context("no audio output")?;
   let name = |d: &dyn std::fmt::Debug| format!("{d:?}").to_lowercase();
   println!(
-    "termtick: previewing sound `{}`, newline `{}`, wave `{}`, rewrite `{}`",
+    "termtick: previewing sound `{}`, newline `{}`, wave `{}`, progress `{}`",
     name(&opts.sound),
     name(&opts.newline),
     name(&opts.wave),
-    opts.rewrite.name()
+    name(&opts.progress)
   );
-  let text = |chars, newlines| Counts {
-    chars,
-    newlines,
-    rewrite_chars: 0,
-  };
+  preview_thinking(&activity, 1500);
   // Line lengths in characters; text streams at roughly 250 characters per second.
   for (i, len) in [48usize, 22, 63, 35, 57, 12, 41, 70].into_iter().enumerate() {
     for _ in 0..len / 4 {
-      activity.add(text(4, 0));
+      activity.add(4, 0, 0);
       thread::sleep(Duration::from_millis(16));
     }
-    activity.add(text(0, 1));
+    activity.add(0, 1, 0);
     thread::sleep(Duration::from_millis(if i % 3 == 2 { 600 } else { 160 }));
-    // After a few lines, a spinner rewrites its line every 80 ms for 1.5 s.
-    if i == 2 {
-      for _ in 0..19 {
-        activity.add(Counts {
-          rewrite_chars: 10,
-          ..Counts::default()
-        });
-        thread::sleep(Duration::from_millis(80));
-      }
-      thread::sleep(Duration::from_millis(300));
-    }
   }
+  preview_thinking(&activity, 1000);
   thread::sleep(Duration::from_millis(300));
   activity.stop();
   let _ = handle.join();
@@ -203,7 +197,7 @@ fn run() -> Result<i32> {
       opts.sound,
       opts.newline,
       opts.wave,
-      opts.rewrite,
+      opts.progress,
     )
   } else {
     None
@@ -229,7 +223,8 @@ fn run() -> Result<i32> {
             if stdout.write_all(&buf[..n]).and_then(|_| stdout.flush()).is_err() {
               break;
             }
-            activity.add(counter.count(&buf[..n]));
+            let counts = counter.count(&buf[..n]);
+            activity.add(counts.chars, counts.newlines, counts.progress);
           }
         }
       }
