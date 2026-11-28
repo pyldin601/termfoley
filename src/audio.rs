@@ -7,6 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rodio::buffer::SamplesBuffer;
+
+use crate::printable::Counts;
 use rodio::{DeviceSinkBuilder, nz};
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -18,18 +20,22 @@ const JITTER_MS: u64 = 14;
 /// Output arriving this soon after a keystroke is treated as the echo of the
 /// user's own typing (and the input box redraw) and stays silent.
 const INPUT_ECHO_MS: u64 = 150;
-/// Shortest gap between two newline sounds, so a multi-line redraw plays once.
+/// Shortest gap between two newline (or carriage return) sounds, so a multi-line
+/// redraw plays once.
 const NEWLINE_INTERVAL_MS: u64 = 120;
-/// Rhythm of the progress pulse: one beep per 207 ms (78 ms on, 129 ms off) while
-/// the program keeps moving the cursor or rewriting a line.
-const PROGRESS_INTERVAL_MS: u64 = 207;
+/// Cursor moves closer together than this belong to one burst (a redraw or a
+/// spinner), which plays the cursor sound only once, at its start.
+const CURSOR_QUIET_MS: u64 = 250;
+/// The carriage return sound is the newline sound one octave higher.
+const RETURN_PITCH: f32 = 2.0;
 
 /// Shared state between the input and output threads and the audio thread.
 #[derive(Clone)]
 pub struct Activity {
   chars: Arc<AtomicUsize>,
   newlines: Arc<AtomicUsize>,
-  progress: Arc<AtomicUsize>,
+  returns: Arc<AtomicUsize>,
+  cursor: Arc<AtomicUsize>,
   stop: Arc<AtomicBool>,
   started: Instant,
   /// Milliseconds since `started` of the last keystroke, plus one; 0 means none yet.
@@ -41,7 +47,8 @@ impl Activity {
     Activity {
       chars: Arc::new(AtomicUsize::new(0)),
       newlines: Arc::new(AtomicUsize::new(0)),
-      progress: Arc::new(AtomicUsize::new(0)),
+      returns: Arc::new(AtomicUsize::new(0)),
+      cursor: Arc::new(AtomicUsize::new(0)),
       stop: Arc::new(AtomicBool::new(false)),
       started: Instant::now(),
       last_input: Arc::new(AtomicU64::new(0)),
@@ -57,19 +64,19 @@ impl Activity {
     self.last_input.store(self.now_ms() + 1, Ordering::Relaxed);
   }
 
-  /// Records newly printed characters and line feeds, unless they are likely an
-  /// input echo.
-  pub fn add(&self, chars: usize, newlines: usize, progress: usize) {
-    if chars == 0 && newlines == 0 && progress == 0 {
+  /// Records what a chunk of output printed, unless it is likely an input echo.
+  pub fn add(&self, c: Counts) {
+    if c == Counts::default() {
       return;
     }
     let last = self.last_input.load(Ordering::Relaxed);
     if last != 0 && self.now_ms() + 1 - last < INPUT_ECHO_MS {
       return;
     }
-    self.chars.fetch_add(chars, Ordering::Relaxed);
-    self.newlines.fetch_add(newlines, Ordering::Relaxed);
-    self.progress.fetch_add(progress, Ordering::Relaxed);
+    self.chars.fetch_add(c.chars, Ordering::Relaxed);
+    self.newlines.fetch_add(c.newlines, Ordering::Relaxed);
+    self.returns.fetch_add(c.returns, Ordering::Relaxed);
+    self.cursor.fetch_add(c.cursor, Ordering::Relaxed);
   }
 
   pub fn stop(&self) {
@@ -249,32 +256,53 @@ fn synth_wave(freq: f32, len_ms: f32, wave: Wave, attack_ms: f32, release_ms: f3
   out
 }
 
-/// The sound played while the program moves the cursor or rewrites a line in
-/// place (spinners, progress bars, "thinking..." status lines).
+/// The sound played once when the program starts moving the cursor (a redraw).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Progress {
-  /// A steady metallic 5.3 kHz beep, five times a second: a console "processing" pulse.
+pub enum Cursor {
+  /// A metallic 5.3 kHz beep, a console "processing" pulse.
   Pulse,
-  /// No progress sound.
+  /// No cursor sound.
   None,
 }
 
-impl Progress {
+impl Cursor {
   pub const NAMES: &'static str = "pulse, none";
 
-  pub fn parse(name: &str) -> Option<Progress> {
+  pub fn parse(name: &str) -> Option<Cursor> {
     match name {
-      "pulse" => Some(Progress::Pulse),
-      "none" => Some(Progress::None),
+      "pulse" => Some(Cursor::Pulse),
+      "none" => Some(Cursor::None),
       _ => None,
     }
   }
 
   fn samples(self) -> Option<Vec<f32>> {
     match self {
-      Progress::Pulse => Some(synth_pulse_beep()),
-      Progress::None => None,
+      Cursor::Pulse => Some(synth_pulse_beep()),
+      Cursor::None => None,
     }
+  }
+}
+
+/// Lets one event through per burst: it fires on the first hit after at least
+/// `quiet` without hits.
+struct Burst {
+  quiet: Duration,
+  last_hit: Option<Instant>,
+}
+
+impl Burst {
+  fn new(quiet_ms: u64) -> Self {
+    Burst {
+      quiet: Duration::from_millis(quiet_ms),
+      last_hit: None,
+    }
+  }
+
+  fn hit(&mut self, now: Instant) -> bool {
+    let fire = self.last_hit.is_none_or(|t| now.duration_since(t) >= self.quiet);
+    self.last_hit = Some(now);
+    fire
   }
 }
 
@@ -354,19 +382,20 @@ impl Newline {
     }
   }
 
-  fn samples(self, rng: &mut Rng, wave: Wave) -> Option<Vec<f32>> {
+  /// The sound with every frequency multiplied by `pitch` (2.0 = one octave up).
+  fn samples(self, rng: &mut Rng, wave: Wave, pitch: f32) -> Option<Vec<f32>> {
     match self {
-      Newline::Trill => Some(synth_trill(900.0, wave, 2, 22.0, 20.0)),
+      Newline::Trill => Some(synth_trill(900.0 * pitch, wave, 2, 22.0, 20.0)),
       // Soft trapezoid envelope (~18 ms rise, ~15 ms fall): a tone, not a click.
-      Newline::Low => Some(synth_wave(440.0, 78.0, wave, 18.0, 15.0)),
-      Newline::Chirp => Some(synth_sweep(3000.0, 6000.0, 38.0)),
+      Newline::Low => Some(synth_wave(440.0 * pitch, 78.0, wave, 18.0, 15.0)),
+      Newline::Chirp => Some(synth_sweep(3000.0 * pitch, 6000.0 * pitch, 38.0)),
       Newline::Double => {
-        let mut out = synth_blip(5340.0, 16.0);
+        let mut out = synth_blip(5340.0 * pitch, 16.0);
         out.extend(std::iter::repeat_n(0.0, (SAMPLE_RATE as usize) * 22 / 1000));
-        out.extend(synth_blip(4270.0, 24.0));
+        out.extend(synth_blip(4270.0 * pitch, 24.0));
         Some(out)
       }
-      Newline::Thunk => Some(synth_noise_hit(rng, 650.0, 2.0, 40.0, 140.0, 0.9)),
+      Newline::Thunk => Some(synth_noise_hit(rng, 650.0 * pitch, 2.0, 40.0, 140.0 * pitch, 0.9)),
       Newline::None => None,
     }
   }
@@ -445,7 +474,7 @@ pub fn start(
   sound: Sound,
   newline: Newline,
   wave: Wave,
-  progress: Progress,
+  cursor: Cursor,
 ) -> Option<thread::JoinHandle<()>> {
   let mut sink = match DeviceSinkBuilder::open_default_sink() {
     Ok(sink) => sink,
@@ -461,8 +490,9 @@ pub fn start(
     .spawn(move || {
       let mut rng = Rng::seeded();
       let ticks = sound.variants(&mut rng);
-      let newline_sound = newline.samples(&mut rng, wave);
-      let progress_sound = progress.samples();
+      let newline_sound = newline.samples(&mut rng, wave, 1.0);
+      let return_sound = newline.samples(&mut rng, wave, RETURN_PITCH);
+      let cursor_sound = cursor.samples();
       let mixer = sink.mixer();
       let play = |samples: &[f32], gain: f32| {
         let samples: Vec<f32> = samples.iter().map(|s| s * gain).collect();
@@ -470,23 +500,29 @@ pub fn start(
       };
       let mut last = usize::MAX;
       let mut last_newline: Option<Instant> = None;
-      let mut last_progress: Option<Instant> = None;
+      let mut cursor_burst = Burst::new(CURSOR_QUIET_MS);
 
       while !activity.stop.load(Ordering::Relaxed) {
         let pending = activity.chars.swap(0, Ordering::Relaxed);
         let lines = activity.newlines.swap(0, Ordering::Relaxed);
-        // The progress pulse runs on its own steady rhythm, mixed under the blips.
-        if let Some(beep) = &progress_sound
-          && last_progress.is_none_or(|t| t.elapsed() >= Duration::from_millis(PROGRESS_INTERVAL_MS))
-          && activity.progress.swap(0, Ordering::Relaxed) > 0
+        let returns = activity.returns.swap(0, Ordering::Relaxed);
+        // The cursor sound plays once per burst of cursor moves, mixed under the blips.
+        if activity.cursor.swap(0, Ordering::Relaxed) > 0
+          && cursor_burst.hit(Instant::now())
+          && let Some(beep) = &cursor_sound
         {
           play(beep, volume * 0.8);
-          last_progress = Some(Instant::now());
         }
         let newline_due = last_newline.is_none_or(|t| t.elapsed() >= Duration::from_millis(NEWLINE_INTERVAL_MS));
-        if let (Some(nl), true, true) = (&newline_sound, lines > 0, newline_due) {
-          // The line sound takes this slot instead of a character tick.
-          play(nl, volume * 0.9);
+        // A line feed wins over a bare carriage return; either takes this slot
+        // instead of a character tick.
+        let line_sound = match (lines > 0, returns > 0) {
+          (true, _) => newline_sound.as_ref(),
+          (false, true) => return_sound.as_ref(),
+          _ => None,
+        };
+        if let (Some(sound), true) = (line_sound, newline_due) {
+          play(sound, volume * 0.9);
           last_newline = Some(Instant::now());
           thread::sleep(Duration::from_millis(BASE_INTERVAL_MS));
         } else if pending > 0 {
@@ -516,20 +552,45 @@ pub fn start(
 mod tests {
   use super::*;
 
+  fn counts(chars: usize, newlines: usize, returns: usize, cursor: usize) -> Counts {
+    Counts {
+      chars,
+      newlines,
+      returns,
+      cursor,
+    }
+  }
+
   #[test]
   fn output_right_after_input_is_muted() {
     let a = Activity::new();
-    a.add(5, 1, 2);
+    a.add(counts(5, 1, 1, 2));
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 5);
     assert_eq!(a.newlines.swap(0, Ordering::Relaxed), 1);
-    assert_eq!(a.progress.swap(0, Ordering::Relaxed), 2);
+    assert_eq!(a.returns.swap(0, Ordering::Relaxed), 1);
+    assert_eq!(a.cursor.swap(0, Ordering::Relaxed), 2);
     a.input();
-    a.add(3, 1, 2);
+    a.add(counts(3, 1, 1, 2));
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 0);
     assert_eq!(a.newlines.swap(0, Ordering::Relaxed), 0);
-    assert_eq!(a.progress.swap(0, Ordering::Relaxed), 0);
+    assert_eq!(a.returns.swap(0, Ordering::Relaxed), 0);
+    assert_eq!(a.cursor.swap(0, Ordering::Relaxed), 0);
     thread::sleep(Duration::from_millis(INPUT_ECHO_MS + 20));
-    a.add(4, 0, 0);
+    a.add(counts(4, 0, 0, 0));
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 4);
+  }
+
+  #[test]
+  fn cursor_burst_fires_once_until_quiet() {
+    let mut b = Burst::new(250);
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    assert!(b.hit(t));
+    // A redraw every 100 ms keeps the burst going: no repeats.
+    assert!(!b.hit(t + ms(100)));
+    assert!(!b.hit(t + ms(200)));
+    assert!(!b.hit(t + ms(300)));
+    // After 250 ms of quiet, the next move starts a new burst.
+    assert!(b.hit(t + ms(600)));
   }
 }

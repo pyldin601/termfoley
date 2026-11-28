@@ -8,7 +8,7 @@ cargo run --release -- claude
 cargo run --release -- --volume 0.2 codex
 ```
 
-Options: `--sound <blip|teletype|click>` (default blip), `--newline <trill|low|chirp|double|thunk|none>` (default trill, two buzzy 900 Hz pulses), `--wave <console|sine|square|triangle|saw|pulse>` (shape of the trill and low sounds, default console), `--progress <pulse|none>` (a steady 5.3 kHz pulse while the cursor moves or a line is rewritten in place, like a spinner, progress bar or "thinking..."; default pulse),
+Options: `--sound <blip|teletype|click>` (default blip), `--newline <trill|low|chirp|double|thunk|none>` (default trill, two buzzy 900 Hz pulses), `--wave <console|sine|square|triangle|saw|pulse>` (shape of the trill and low sounds, default console), `--cursor <pulse|none>` (a 5.3 kHz beep played once when the cursor starts moving, as in a screen redraw; default pulse). A carriage return without a new line, as in a spinner or progress bar, plays the newline sound one octave higher.
 `--volume <0.0-1.0>` (default 0.35, `0` disables audio),
 `--preview` to hear the chosen sound without running anything, `--` to end termtick's own options.
 

@@ -1,6 +1,6 @@
-//! Classifies a raw terminal byte stream: new text, new lines, and "progress"
-//! (cursor positioning and carriage returns without a line feed, which spinners,
-//! progress bars and TUI redraws use). Milestone 1 heuristic; a virtual screen
+//! Classifies a raw terminal byte stream: new text, new lines, carriage returns
+//! without a line feed (spinners, progress bars) and cursor positioning (TUI
+//! redraws). Milestone 1 heuristic; a virtual screen
 //! diff replaces it later.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -20,8 +20,10 @@ pub struct Counts {
   pub chars: usize,
   /// Line feeds.
   pub newlines: usize,
-  /// Cursor-positioning sequences and carriage returns not followed by a line feed.
-  pub progress: usize,
+  /// Carriage returns not followed by a line feed.
+  pub returns: usize,
+  /// Cursor-positioning sequences.
+  pub cursor: usize,
 }
 
 #[derive(Debug)]
@@ -54,7 +56,7 @@ impl PrintableCounter {
       if self.cr_pending && self.state == State::Ground && b != b'\r' {
         self.cr_pending = false;
         if b != b'\n' {
-          n.progress += 1;
+          n.returns += 1;
           self.rewriting_line = true;
         }
       }
@@ -87,7 +89,7 @@ impl PrintableCounter {
           }
           // DECSC / DECRC: save and restore the cursor position.
           b'7' | b'8' => {
-            n.progress += 1;
+            n.cursor += 1;
             State::Ground
           }
           b']' | b'P' | b'_' | b'^' | b'X' => State::Str,
@@ -99,14 +101,14 @@ impl PrintableCounter {
           // Cursor up/down/forward/back, next/previous line, column, position,
           // row, and relative column/row moves.
           b'A' | b'B' | b'C' | b'D' | b'E' | b'F' | b'G' | b'H' | b'f' | b'd' | b'`' | b'a' | b'e' => {
-            n.progress += 1;
+            n.cursor += 1;
             State::Ground
           }
           // Plain `CSI s` / `CSI u` save and restore the cursor; with parameters or
           // a private marker they mean other things (margins, keyboard protocol).
           b's' | b'u' => {
             if !self.csi_params {
-              n.progress += 1;
+              n.cursor += 1;
             }
             State::Ground
           }
@@ -147,34 +149,35 @@ mod tests {
       Counts {
         chars: 12,
         newlines: 2,
-        progress: 0
+        returns: 0,
+        cursor: 0
       }
     );
   }
 
   #[test]
-  fn bare_carriage_return_is_progress_and_rewrite_is_not_text() {
+  fn bare_carriage_return_is_counted_and_rewrite_is_not_text() {
     let mut c = PrintableCounter::new();
     let n = c.count(b"\r[1/3]\r[2/3]\r[3/3] done\n");
-    assert_eq!((n.chars, n.newlines, n.progress), (0, 1, 3));
+    assert_eq!((n.chars, n.newlines, n.returns, n.cursor), (0, 1, 3, 0));
     assert_eq!(chars(c.count(b"next line")), 8);
   }
 
   #[test]
-  fn crlf_split_across_reads_is_not_progress() {
+  fn crlf_split_across_reads_is_not_a_bare_return() {
     let mut c = PrintableCounter::new();
-    assert_eq!(c.count(b"a\r").progress, 0);
+    assert_eq!(c.count(b"a\r").returns, 0);
     let n = c.count(b"\nb");
-    assert_eq!((n.chars, n.newlines, n.progress), (1, 1, 0));
+    assert_eq!((n.chars, n.newlines, n.returns), (1, 1, 0));
   }
 
   #[test]
-  fn cursor_moves_are_progress() {
+  fn cursor_moves_are_counted() {
     let mut c = PrintableCounter::new();
     let n = c.count(b"\x1b[2A\x1b[10G\x1b[5;1H\x1b7\x1b8\x1b[s\x1b[u");
-    assert_eq!(n.progress, 7);
+    assert_eq!((n.cursor, n.returns), (7, 0));
     // Not cursor moves: colors, mode switches, keyboard protocol, erase.
-    assert_eq!(c.count(b"\x1b[31m\x1b[?25l\x1b[>1u\x1b[<u\x1b[2K\x1b[1;20s").progress, 0);
+    assert_eq!(c.count(b"\x1b[31m\x1b[?25l\x1b[>1u\x1b[<u\x1b[2K\x1b[1;20s").cursor, 0);
   }
 
   #[test]
