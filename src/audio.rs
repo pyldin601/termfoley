@@ -145,10 +145,103 @@ impl Sound {
   }
 }
 
+/// Waveform of the `low` newline beep. All but sine are band-limited (built from
+/// harmonics below Nyquist), so they stay clean instead of aliasing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wave {
+  /// Pure and round.
+  Sine,
+  /// Hollow, buzzy, like an old computer speaker.
+  Square,
+  /// Between sine and square: soft but a little reedy.
+  Triangle,
+  /// Bright and brassy.
+  Saw,
+  /// Narrow 25% pulse: nasal, classic 8-bit.
+  Pulse,
+}
+
+impl Wave {
+  pub const NAMES: &'static str = "sine, square, triangle, saw, pulse";
+
+  pub fn parse(name: &str) -> Option<Wave> {
+    match name {
+      "sine" => Some(Wave::Sine),
+      "square" => Some(Wave::Square),
+      "triangle" => Some(Wave::Triangle),
+      "saw" => Some(Wave::Saw),
+      "pulse" => Some(Wave::Pulse),
+      _ => None,
+    }
+  }
+
+  /// Amplitude of harmonic `n` (1 = fundamental) as a sine component.
+  fn harmonic(self, n: usize) -> f32 {
+    let nf = n as f32;
+    match self {
+      Wave::Sine => {
+        if n == 1 {
+          1.0
+        } else {
+          0.0
+        }
+      }
+      Wave::Square => {
+        if n % 2 == 1 {
+          1.0 / nf
+        } else {
+          0.0
+        }
+      }
+      Wave::Triangle => {
+        if n % 2 == 1 {
+          let sign = if (n / 2).is_multiple_of(2) { 1.0 } else { -1.0 };
+          sign / (nf * nf)
+        } else {
+          0.0
+        }
+      }
+      Wave::Saw => 1.0 / nf,
+      // Fourier series of a pulse with duty 0.25 (sine part after a phase shift).
+      Wave::Pulse => (std::f32::consts::PI * nf * 0.25).sin() / nf,
+    }
+  }
+}
+
+/// A gated beep of any waveform, normalized to a loudness close to the sine blip
+/// (harmonic-rich shapes are scaled a little quieter since they sound louder).
+fn synth_wave(freq: f32, len_ms: f32, wave: Wave) -> Vec<f32> {
+  let sr = SAMPLE_RATE as f32;
+  let len = (sr * len_ms / 1000.0) as usize;
+  // Soft trapezoid envelope (~18 ms rise, ~15 ms fall), like a console tone, not a click.
+  let attack = sr * 0.018;
+  let release = sr * 0.015;
+  let tau = 2.0 * std::f32::consts::PI;
+  let harmonics: Vec<(f32, f32)> = (1..)
+    .map(|n| (n as f32 * freq, wave.harmonic(n)))
+    .take_while(|&(f, _)| f < sr * 0.45)
+    .filter(|&(_, a)| a != 0.0)
+    .collect();
+  let mut out: Vec<f32> = (0..len)
+    .map(|i| {
+      let t = i as f32 / sr;
+      let env = (i as f32 / attack).min(1.0).min((len - i) as f32 / release);
+      harmonics.iter().map(|&(f, a)| (tau * f * t).sin() * a).sum::<f32>() * env
+    })
+    .collect();
+  let rms = (out.iter().map(|s| s * s).sum::<f32>() / len as f32).sqrt();
+  let target = if wave == Wave::Sine { 0.21 } else { 0.15 };
+  if rms > 0.0 {
+    out.iter_mut().for_each(|s| *s *= target / rms);
+  }
+  out
+}
+
 /// The sound played when a new line starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Newline {
-  /// One longer, low beep at 440 Hz, like a console acknowledging a line.
+  /// One longer, low beep at 440 Hz, like a console acknowledging a line; its
+  /// waveform is chosen separately.
   Low,
   /// A quick rising pitch sweep (3 to 6 kHz).
   Chirp,
@@ -174,9 +267,9 @@ impl Newline {
     }
   }
 
-  fn samples(self, rng: &mut Rng) -> Option<Vec<f32>> {
+  fn samples(self, rng: &mut Rng, wave: Wave) -> Option<Vec<f32>> {
     match self {
-      Newline::Low => Some(synth_blip(440.0, 70.0)),
+      Newline::Low => Some(synth_wave(440.0, 78.0, wave)),
       Newline::Chirp => Some(synth_sweep(3000.0, 6000.0, 38.0)),
       Newline::Double => {
         let mut out = synth_blip(5340.0, 16.0);
@@ -257,7 +350,13 @@ fn synth_noise_hit(rng: &mut Rng, freq: f32, q: f32, len_ms: f32, body_hz: f32, 
 
 /// Starts the audio thread. Returns `None` (after printing a warning) when no
 /// output device is available, so the wrapper still works silently.
-pub fn start(activity: Activity, volume: f32, sound: Sound, newline: Newline) -> Option<thread::JoinHandle<()>> {
+pub fn start(
+  activity: Activity,
+  volume: f32,
+  sound: Sound,
+  newline: Newline,
+  wave: Wave,
+) -> Option<thread::JoinHandle<()>> {
   let mut sink = match DeviceSinkBuilder::open_default_sink() {
     Ok(sink) => sink,
     Err(err) => {
@@ -272,7 +371,7 @@ pub fn start(activity: Activity, volume: f32, sound: Sound, newline: Newline) ->
     .spawn(move || {
       let mut rng = Rng::seeded();
       let ticks = sound.variants(&mut rng);
-      let newline_sound = newline.samples(&mut rng);
+      let newline_sound = newline.samples(&mut rng, wave);
       let mixer = sink.mixer();
       let play = |samples: &[f32], gain: f32| {
         let samples: Vec<f32> = samples.iter().map(|s| s * gain).collect();

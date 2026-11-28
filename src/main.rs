@@ -20,6 +20,8 @@ Runs <command> in a pseudo-terminal and plays soft ticks while it prints text.
 Options:
   --sound <name>     blip (default), teletype or click
   --newline <name>   sound for a new line: low (default), chirp, double, thunk, none
+  --wave <name>      waveform of the low newline beep: sine (default), square,
+                     triangle, saw, pulse
   --volume <0-1>     loudness, default 0.35; 0 turns sound off
   --preview          play a few seconds of the chosen sound and exit
 
@@ -29,6 +31,7 @@ struct Options {
   volume: f32,
   sound: audio::Sound,
   newline: audio::Newline,
+  wave: audio::Wave,
   preview: bool,
   command: Vec<String>,
 }
@@ -38,6 +41,7 @@ fn parse_args() -> Result<Options> {
   let mut volume = 0.35;
   let mut sound = audio::Sound::Blip;
   let mut newline = audio::Newline::Low;
+  let mut wave = audio::Wave::Sine;
   let mut preview = false;
   let mut command = Vec::new();
   while let Some(arg) = args.next() {
@@ -64,6 +68,11 @@ fn parse_args() -> Result<Options> {
         newline = audio::Newline::parse(&name)
           .with_context(|| format!("unknown newline sound `{name}`; choose one of: {}", audio::Newline::NAMES))?;
       }
+      "--wave" => {
+        let name = args.next().context("--wave needs a value")?;
+        wave = audio::Wave::parse(&name)
+          .with_context(|| format!("unknown waveform `{name}`; choose one of: {}", audio::Wave::NAMES))?;
+      }
       "--preview" => preview = true,
       "--" => {
         command.extend(args.by_ref());
@@ -81,6 +90,7 @@ fn parse_args() -> Result<Options> {
     volume,
     sound,
     newline,
+    wave,
     preview,
     command,
   })
@@ -99,13 +109,14 @@ fn terminal_size() -> PtySize {
 /// Plays the chosen sounds against simulated lines of streaming text.
 fn preview(opts: &Options) -> Result<i32> {
   let activity = audio::Activity::new();
-  let handle = audio::start(activity.clone(), opts.volume.max(0.05), opts.sound, opts.newline)
+  let handle = audio::start(activity.clone(), opts.volume.max(0.05), opts.sound, opts.newline, opts.wave)
     .context("no audio output")?;
   let name = |d: &dyn std::fmt::Debug| format!("{d:?}").to_lowercase();
   println!(
-    "termtick: previewing sound `{}`, newline `{}`",
+    "termtick: previewing sound `{}`, newline `{}`, wave `{}`",
     name(&opts.sound),
-    name(&opts.newline)
+    name(&opts.newline),
+    name(&opts.wave)
   );
   // Line lengths in characters; text streams at roughly 250 characters per second.
   for (i, len) in [48usize, 22, 63, 35, 57, 12, 41, 70].into_iter().enumerate() {
@@ -150,7 +161,7 @@ fn run() -> Result<i32> {
 
   let activity = audio::Activity::new();
   let audio_thread = if opts.volume > 0.0 {
-    audio::start(activity.clone(), opts.volume, opts.sound, opts.newline)
+    audio::start(activity.clone(), opts.volume, opts.sound, opts.newline, opts.wave)
   } else {
     None
   };

@@ -8,7 +8,7 @@ cargo run --release -- claude
 cargo run --release -- --volume 0.2 codex
 ```
 
-Options: `--sound <blip|teletype|click>` (default blip), `--newline <low|chirp|double|thunk|none>` (default low),
+Options: `--sound <blip|teletype|click>` (default blip), `--newline <low|chirp|double|thunk|none>` (default low, a soft 440 Hz beep), `--wave <sine|square|triangle|saw|pulse>` (shape of the low beep, default sine),
 `--volume <0.0-1.0>` (default 0.35, `0` disables audio),
 `--preview` to hear the chosen sound without running anything, `--` to end termtick's own options.
 
