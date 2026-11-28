@@ -21,7 +21,8 @@ First public version.
   each character's code picking its sound, with no randomness;
   `trill`, `low`, `chirp`, `double` and `thunk` for new lines, with selectable
   waveforms; a higher version of the newline sound for carriage returns without
-  a line feed (a half tone up for `trill`, an octave up for the others); a one-shot `pulse` when a program starts moving the cursor.
+  a line feed (180 Hz up for `trill`, an octave up for the others); a one-shot
+  `pulse` when a program starts moving the cursor.
 - Skips the terminal echo of your own typing; mutes input-box redraws right
   after a keystroke.
 - `--preview` to audition the sounds without running a program.
