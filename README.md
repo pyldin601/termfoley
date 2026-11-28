@@ -84,7 +84,7 @@ shell reports it.
 
 | Event in the output | Default sound |
 |---|---|
-| New text | Short pure-tone blips at 4.3–5.7 kHz, at most about 20 per second, a little louder when text arrives faster. The character's code picks the blip, so the same character always sounds the same; text faster than that plays its latest character. |
+| New text | Short pure-tone blips at 4.3–5.7 kHz, at most 20 per second, evenly spaced, a little louder when text arrives faster. The character's code picks the blip, so the same character always sounds the same; text faster than that plays its latest character. |
 | Line feed | Two quick buzzy pulses at 900 Hz (`trill`). |
 | Carriage return without a line feed (spinners, progress bars) | The newline sound one octave higher. |
 | Cursor movement (TUI redraws) | One metallic 5.3 kHz beep when a burst of cursor movement starts. A burst ends after 250 ms of quiet. |
@@ -110,9 +110,8 @@ or a game.
    cursor within 150 ms of a keystroke, such as a TUI redrawing its input box, stays silent.
 4. **Audio.** One audio thread ([rodio](https://crates.io/crates/rodio)) keeps the output device open and plays sounds
    synthesized into memory at startup, so each one starts with low latency. There are 12 blips (6 pitches, short and
-   long), and character code `c` plays blip `c % 12`, so neighboring letters step up in pitch. Blips are rate-limited
-   and jittered so fast output sounds busy but not like a buzz. If there's no audio device, termtick keeps working
-   silently.
+   long), and character code `c` plays blip `c % 12`, so neighboring letters step up in pitch. Nothing is random:
+   the same output always sounds the same. If there's no audio device, termtick keeps working silently.
 
 ## Limitations
 

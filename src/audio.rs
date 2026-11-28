@@ -18,9 +18,8 @@ const SAMPLE_RATE: u32 = RATE.get();
 const VARIANTS: usize = 8;
 /// Seed for synthesizing the sounds, so every character sounds the same in every run.
 const SYNTH_SEED: u64 = 0x7e57_71c4_5eed_0001;
-/// Shortest gap between two ticks (~20 ticks/s at full speed, before jitter).
+/// Gap between two ticks while text keeps coming: at most 20 ticks/s, evenly spaced.
 const BASE_INTERVAL_MS: u64 = 50;
-const JITTER_MS: u64 = 14;
 
 /// Output that moves the cursor this soon after a keystroke is treated as a TUI
 /// redrawing its input box (an echo too elaborate to match character by
@@ -109,18 +108,11 @@ impl Activity {
   }
 }
 
-/// Tiny xorshift PRNG: enough for audio jitter, no extra dependency.
+/// Tiny xorshift PRNG for synthesizing noise and varied sound lengths, always
+/// from `SYNTH_SEED`; no extra dependency.
 struct Rng(u64);
 
 impl Rng {
-  fn seeded() -> Self {
-    let seed = std::time::SystemTime::now()
-      .duration_since(std::time::UNIX_EPOCH)
-      .map(|d| d.as_nanos() as u64)
-      .unwrap_or(0x9E37_79B9_7F4A_7C15);
-    Rng(seed | 1)
-  }
-
   fn next_u64(&mut self) -> u64 {
     let mut x = self.0;
     x ^= x << 13;
@@ -528,7 +520,6 @@ pub fn start(
       let ticks = sound.variants(&mut synth_rng);
       let newline_sound = newline.samples(&mut synth_rng, wave, 1.0);
       let return_sound = newline.samples(&mut synth_rng, wave, RETURN_PITCH);
-      let mut rng = Rng::seeded();
       let cursor_sound = cursor.samples();
       let mixer = sink.mixer();
       let play = |samples: &[f32], gain: f32| {
@@ -569,8 +560,7 @@ pub fn start(
           let density = (pending as f32 / 40.0).min(1.0);
           let gain = volume * (0.6 + 0.35 * density);
           play(&ticks[code % ticks.len()], gain);
-          let jitter = rng.next_u64() % (JITTER_MS * 2 + 1);
-          thread::sleep(Duration::from_millis(BASE_INTERVAL_MS - JITTER_MS + jitter));
+          thread::sleep(Duration::from_millis(BASE_INTERVAL_MS));
         } else {
           // Nothing to play: sleep until `Activity` wakes us. The timeout is only
           // a safety net.
