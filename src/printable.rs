@@ -36,6 +36,8 @@ pub struct Counts {
   pub returns: usize,
   /// Cursor-positioning sequences.
   pub cursor: usize,
+  /// The last character of new text, as a Unicode code point.
+  pub last_char: Option<u32>,
 }
 
 /// The CSI sequence being parsed.
@@ -95,6 +97,9 @@ pub struct PrintableCounter {
   /// The current escape sequence has an intermediate byte (`ESC ( B`, `ESC # 8`).
   esc_intermediate: bool,
   csi: Csi,
+  /// The code point of the character of new text being read; UTF-8
+  /// continuation bytes add to it. `None` when the current character isn't new text.
+  code: Option<u32>,
   modes: TerminalModes,
 }
 
@@ -106,6 +111,7 @@ impl PrintableCounter {
       rewriting_line: false,
       esc_intermediate: false,
       csi: Csi::default(),
+      code: None,
       modes: TerminalModes::new(),
     }
   }
@@ -140,6 +146,9 @@ impl PrintableCounter {
   }
 
   fn step(&mut self, b: u8, n: &mut Counts, echo: &mut Echo, now: Instant) {
+    if !(0x80..=0xbf).contains(&b) {
+      self.code = None;
+    }
     // CAN and SUB abort any sequence; ESC starts a new one from anywhere except
     // inside a string, where it may be the start of ST.
     match (b, self.state) {
@@ -165,10 +174,17 @@ impl PrintableCounter {
           // part of an echo.
           0x80..=0xbf => {
             echo.take_byte(b, now);
+            if let Some(code) = &mut self.code {
+              *code = (*code << 6 | u32::from(b & 0x3f)) & 0x1f_ffff;
+              n.last_char = Some(*code);
+            }
           }
           0x21..=0x7e | 0xc0..=0xff => {
             if !echo.take_byte(b, now) && !self.rewriting_line {
               n.chars += 1;
+              let code = lead_bits(b);
+              self.code = Some(code);
+              n.last_char = Some(code);
             }
           }
           _ => self.control(b, n, echo, now),
@@ -287,6 +303,17 @@ impl PrintableCounter {
   }
 }
 
+/// The code point bits carried by the first byte of a UTF-8 character (all of
+/// an ASCII one).
+fn lead_bits(b: u8) -> u32 {
+  u32::from(match b {
+    0x00..=0x7f => b,
+    0xc0..=0xdf => b & 0x1f,
+    0xe0..=0xef => b & 0x0f,
+    _ => b & 0x07,
+  })
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -303,7 +330,8 @@ mod tests {
         chars: 12,
         newlines: 2,
         returns: 0,
-        cursor: 0
+        cursor: 0,
+        last_char: Some(u32::from(b'k')),
       }
     );
   }
@@ -390,6 +418,26 @@ mod tests {
     assert_eq!(chars(c.count(b"\x1b[3")), 0);
     assert_eq!(chars(c.count(b"8;5;1mab")), 2);
     assert_eq!(chars(c.count("héllo ✓".as_bytes())), 6);
+  }
+
+  #[test]
+  fn reports_the_last_character_of_new_text() {
+    let mut c = PrintableCounter::new();
+    let last = |c: &mut PrintableCounter, bytes: &[u8]| c.count(bytes).last_char.and_then(char::from_u32);
+    assert_eq!(last(&mut c, b"abc \x1b[0m\n"), Some('c'));
+    assert_eq!(last(&mut c, "é ✓ 𝄞".as_bytes()), Some('𝄞'));
+    // A character split across reads.
+    assert_eq!(last(&mut c, &"ж".as_bytes()[..1]), Some('\u{10}'));
+    assert_eq!(last(&mut c, &"ж".as_bytes()[1..]), Some('ж'));
+    // Nothing new: spaces, a line rewrite, the echo of typing.
+    assert_eq!(last(&mut c, b" \n\r[1/3]"), None);
+    let mut echo = Echo::new();
+    let now = Instant::now();
+    echo.typed(b"q", now);
+    assert_eq!(
+      PrintableCounter::new().count_with_echo(b"q", &mut echo, now).last_char,
+      None
+    );
   }
 
   #[test]

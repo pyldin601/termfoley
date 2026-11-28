@@ -17,7 +17,8 @@ First public version.
 - On SIGTERM, SIGHUP, SIGINT or SIGQUIT, hangs up the program's process group and
   escalates to SIGTERM and SIGKILL after a grace period.
 - Exits with the program's exit code, or 128 + the signal number.
-- Synthesized sounds, no audio files: `blip`, `teletype` and `click` for new text;
+- Synthesized sounds, no audio files: `blip`, `teletype` and `click` for new text,
+  each character's code picking its sound;
   `trill`, `low`, `chirp`, `double` and `thunk` for new lines, with selectable
   waveforms; the newline sound an octave higher for carriage returns without a
   line feed; a one-shot `pulse` when a program starts moving the cursor.

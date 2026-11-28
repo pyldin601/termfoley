@@ -2,7 +2,7 @@
 //! plays them from a dedicated thread while the wrapped program produces output.
 //! Every sound is generated here; there are no audio files.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,6 +16,8 @@ use crate::printable::Counts;
 const RATE: SampleRate = nz!(48_000);
 const SAMPLE_RATE: u32 = RATE.get();
 const VARIANTS: usize = 8;
+/// Seed for synthesizing the sounds, so every character sounds the same in every run.
+const SYNTH_SEED: u64 = 0x7e57_71c4_5eed_0001;
 /// Shortest gap between two ticks (~20 ticks/s at full speed, before jitter).
 const BASE_INTERVAL_MS: u64 = 50;
 const JITTER_MS: u64 = 14;
@@ -38,6 +40,8 @@ const RETURN_PITCH: f32 = 2.0;
 #[derive(Clone)]
 pub struct Activity {
   chars: Arc<AtomicUsize>,
+  /// Code point of the last character of new text; it picks the tick sound.
+  last_char: Arc<AtomicU32>,
   newlines: Arc<AtomicUsize>,
   returns: Arc<AtomicUsize>,
   cursor: Arc<AtomicUsize>,
@@ -53,6 +57,7 @@ impl Activity {
   pub fn new() -> Self {
     Activity {
       chars: Arc::new(AtomicUsize::new(0)),
+      last_char: Arc::new(AtomicU32::new(0)),
       newlines: Arc::new(AtomicUsize::new(0)),
       returns: Arc::new(AtomicUsize::new(0)),
       cursor: Arc::new(AtomicUsize::new(0)),
@@ -87,6 +92,9 @@ impl Activity {
     let last = self.last_input.load(Ordering::Relaxed);
     if c.cursor > 0 && last != 0 && (self.now_ms() + 1).saturating_sub(last) < INPUT_ECHO_MS {
       return;
+    }
+    if let Some(code) = c.last_char {
+      self.last_char.store(code, Ordering::Relaxed);
     }
     self.chars.fetch_add(c.chars, Ordering::Relaxed);
     self.newlines.fetch_add(c.newlines, Ordering::Relaxed);
@@ -131,7 +139,8 @@ impl Rng {
 /// The built-in sound styles. All are synthesized at startup; nothing is sampled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sound {
-  /// Short pure-tone beeps at random pitches, like a film computer printing a readout.
+  /// Short pure-tone beeps, a pitch and length per character, like a film computer
+  /// printing a readout.
   Blip,
   /// A low mechanical clack, like a teleprinter.
   Teletype,
@@ -151,19 +160,25 @@ impl Sound {
     }
   }
 
+  /// The tick sounds; character code `c` plays variant `c % len`.
   fn variants(self, rng: &mut Rng) -> Vec<Vec<f32>> {
     match self {
       // Pure tones in the 4-6 kHz "data chatter" range of classic sci-fi consoles, at
       // unrelated pitches with mixed lengths, so a stream reads as busy computation.
-      Sound::Blip => [4270.0, 4450.0, 4640.0, 4970.0, 5340.0, 5670.0]
-        .iter()
-        .flat_map(|&f| {
-          [
-            synth_blip(f, 14.0 + rng.unit() * 8.0),
-            synth_blip(f, 28.0 + rng.unit() * 14.0),
-          ]
-        })
-        .collect(),
+      // Six short beeps, then the same six pitches long, so neighboring codes (a, b,
+      // c...) step up in pitch.
+      Sound::Blip => {
+        let pitches = [4270.0, 4450.0, 4640.0, 4970.0, 5340.0, 5670.0];
+        let short: Vec<_> = pitches
+          .iter()
+          .map(|&f| synth_blip(f, 14.0 + rng.unit() * 8.0))
+          .collect();
+        let long: Vec<_> = pitches
+          .iter()
+          .map(|&f| synth_blip(f, 28.0 + rng.unit() * 14.0))
+          .collect();
+        short.into_iter().chain(long).collect()
+      }
       Sound::Teletype => (0..VARIANTS)
         .map(|_| {
           let (freq, len_ms) = (900.0 + rng.unit() * 500.0, 22.0 + rng.unit() * 8.0);
@@ -509,17 +524,17 @@ pub fn start(
     .name("termtick-audio".into())
     .spawn(move || {
       let _ = activity.waker.set(thread::current());
+      let mut synth_rng = Rng(SYNTH_SEED);
+      let ticks = sound.variants(&mut synth_rng);
+      let newline_sound = newline.samples(&mut synth_rng, wave, 1.0);
+      let return_sound = newline.samples(&mut synth_rng, wave, RETURN_PITCH);
       let mut rng = Rng::seeded();
-      let ticks = sound.variants(&mut rng);
-      let newline_sound = newline.samples(&mut rng, wave, 1.0);
-      let return_sound = newline.samples(&mut rng, wave, RETURN_PITCH);
       let cursor_sound = cursor.samples();
       let mixer = sink.mixer();
       let play = |samples: &[f32], gain: f32| {
         let samples: Vec<f32> = samples.iter().map(|s| s * gain).collect();
         mixer.add(SamplesBuffer::new(nz!(1), RATE, samples));
       };
-      let mut last = usize::MAX;
       let mut last_newline: Option<Instant> = None;
       let mut cursor_burst = Burst::new(CURSOR_QUIET_MS);
 
@@ -547,16 +562,13 @@ pub fn start(
           last_newline = Some(Instant::now());
           thread::sleep(Duration::from_millis(BASE_INTERVAL_MS));
         } else if pending > 0 {
-          // Avoid repeating the same variant twice in a row.
-          let mut idx = (rng.next_u64() as usize) % ticks.len();
-          if idx == last {
-            idx = (idx + 1) % ticks.len();
-          }
-          last = idx;
-          // Busier bursts sound a little louder, with slight random variation.
+          // The last character printed picks the sound, so the same character always
+          // sounds the same. Faster text than the tick rate plays its latest character.
+          let code = activity.last_char.load(Ordering::Relaxed) as usize;
+          // Busier bursts sound a little louder.
           let density = (pending as f32 / 40.0).min(1.0);
-          let gain = volume * (0.55 + 0.35 * density + 0.1 * rng.unit());
-          play(&ticks[idx], gain);
+          let gain = volume * (0.6 + 0.35 * density);
+          play(&ticks[code % ticks.len()], gain);
           let jitter = rng.next_u64() % (JITTER_MS * 2 + 1);
           thread::sleep(Duration::from_millis(BASE_INTERVAL_MS - JITTER_MS + jitter));
         } else {
@@ -581,6 +593,7 @@ mod tests {
       newlines,
       returns,
       cursor,
+      last_char: None,
     }
   }
 
@@ -604,6 +617,21 @@ mod tests {
     thread::sleep(Duration::from_millis(INPUT_ECHO_MS + 20));
     a.add(counts(4, 0, 0, 1));
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 4);
+  }
+
+  #[test]
+  fn the_last_character_of_sounding_output_picks_the_tick() {
+    let a = Activity::new();
+    let text = |code: char| Counts {
+      last_char: Some(code.into()),
+      ..counts(1, 0, 0, 0)
+    };
+    a.add(text('x'));
+    assert_eq!(a.last_char.load(Ordering::Relaxed), u32::from('x'));
+    // A muted redraw leaves it alone.
+    a.input();
+    a.add(Counts { cursor: 1, ..text('y') });
+    assert_eq!(a.last_char.load(Ordering::Relaxed), u32::from('x'));
   }
 
   #[test]

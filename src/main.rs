@@ -164,8 +164,20 @@ fn preview_frames(activity: &audio::Activity, frame: printable::Counts, ms: u64)
   }
 }
 
+/// Prints nothing, but sounds `text` as if a program printed it at `chars_per_s`,
+/// a few characters per write.
+fn preview_text(activity: &audio::Activity, counter: &mut printable::PrintableCounter, text: &str, chars_per_s: u64) {
+  let mut echo = echo::Echo::new();
+  let chunk = if chars_per_s > 50 { 4 } else { 1 };
+  for part in text.as_bytes().chunks(chunk) {
+    activity.add(counter.count_with_echo(part, &mut echo, Instant::now()));
+    thread::sleep(Duration::from_millis(1000 * chunk as u64 / chars_per_s));
+  }
+}
+
 /// Plays the chosen sounds against a simulated program: a screen redraw, a
-/// carriage-return spinner, lines of streaming text, then another redraw.
+/// carriage-return spinner, a slowly printed line, lines of streaming text, then
+/// another redraw.
 fn preview(opts: &Options) -> Result<i32> {
   if opts.volume == 0.0 {
     bail!("--preview with --volume 0 would be silent");
@@ -180,26 +192,35 @@ fn preview(opts: &Options) -> Result<i32> {
     name(&opts.wave),
     name(&opts.cursor)
   );
-  let counts = |chars, newlines, returns, cursor| printable::Counts {
-    chars,
+  let counts = |newlines, returns, cursor| printable::Counts {
     newlines,
     returns,
     cursor,
+    ..Default::default()
   };
-  preview_frames(&activity, counts(0, 0, 0, 2), 1000);
+  let mut counter = printable::PrintableCounter::new();
+  preview_frames(&activity, counts(0, 0, 2), 1000);
   thread::sleep(Duration::from_millis(500));
-  preview_frames(&activity, counts(0, 0, 1, 0), 1200);
+  preview_frames(&activity, counts(0, 1, 0), 1200);
   thread::sleep(Duration::from_millis(400));
-  // Line lengths in characters; text streams at roughly 250 characters per second.
-  for (i, len) in [48usize, 22, 63, 35, 57, 12, 41, 70].into_iter().enumerate() {
-    for _ in 0..len / 4 {
-      activity.add(counts(4, 0, 0, 0));
-      thread::sleep(Duration::from_millis(16));
-    }
-    activity.add(counts(0, 1, 0, 0));
+  // Each character has its own blip, which is easiest to hear in slow text: the
+  // same twelve letters twice.
+  preview_text(&activity, &mut counter, "abcdefghijkl abcdefghijkl\n", 10);
+  thread::sleep(Duration::from_millis(600));
+  // Streaming text, at about 250 characters per second.
+  let lines = [
+    "Reading the configuration and the three files it refers to.",
+    "All checks passed.",
+    "Updated two functions and added a test for the empty case,",
+    "then ran the whole test suite again.",
+    "Done.",
+    "Next: a virtual screen, so redraws stay quiet.",
+  ];
+  for (i, line) in lines.into_iter().enumerate() {
+    preview_text(&activity, &mut counter, &format!("{line}\n"), 250);
     thread::sleep(Duration::from_millis(if i % 3 == 2 { 600 } else { 160 }));
   }
-  preview_frames(&activity, counts(0, 0, 0, 2), 800);
+  preview_frames(&activity, counts(0, 0, 2), 800);
   thread::sleep(Duration::from_millis(300));
   activity.stop();
   let _ = handle.join();
