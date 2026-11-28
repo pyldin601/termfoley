@@ -85,8 +85,8 @@ shell reports it.
 | Event in the output | Default sound |
 |---|---|
 | New text | Short pure-tone blips at 4.3–5.7 kHz, at most 20 per second, evenly spaced, a little louder when text arrives faster. The character's code picks the blip, so the same character always sounds the same; text faster than that plays its latest character. |
-| Line feed | Two quick buzzy pulses at 900 Hz (`trill`). |
-| Carriage return without a line feed (spinners, progress bars) | The newline sound one octave higher. |
+| Line feed | Two quick buzzy pulses at 1.7 kHz (`trill`). |
+| Carriage return without a line feed (spinners, progress bars) | The same pulses a half tone higher, at 1.8 kHz. With another `--newline` sound, that sound one octave higher. |
 | Cursor movement (TUI redraws) | One metallic 5.3 kHz beep when a burst of cursor movement starts. A burst ends after 250 ms of quiet. |
 | Your own typing | Nothing. The echo of what you type is skipped. |
 

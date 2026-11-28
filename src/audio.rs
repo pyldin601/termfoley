@@ -32,8 +32,10 @@ const NEWLINE_INTERVAL_MS: u64 = 120;
 /// Cursor moves closer together than this belong to one burst (a redraw or a
 /// spinner), which plays the cursor sound only once, at its start.
 const CURSOR_QUIET_MS: u64 = 250;
-/// The carriage return sound is the newline sound one octave higher.
+/// The carriage return sound is the newline sound's base pitch one octave higher.
 const RETURN_PITCH: f32 = 2.0;
+/// One equal-tempered half tone (the twelfth root of 2).
+const HALF_TONE: f32 = 1.059_463;
 
 /// Shared state between the input and output threads and the audio thread.
 #[derive(Clone)]
@@ -380,8 +382,9 @@ fn synth_trill(freq: f32, wave: Wave, pulses: usize, on_ms: f32, off_ms: f32) ->
 /// The sound played when a new line starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Newline {
-  /// Two quick 900 Hz pulses (22 ms on, 20 ms off) in a buzzy waveform, a short
-  /// burst of the trilling tone of a classic sci-fi console.
+  /// Two quick pulses (22 ms on, 20 ms off) in a buzzy waveform, a short burst of
+  /// the trilling tone of a classic sci-fi console: 1.7 kHz for a line feed, a half
+  /// tone below the 1.8 kHz carriage return.
   Trill,
   /// One longer, low beep at 440 Hz, like a console acknowledging a line; its
   /// waveform is chosen separately.
@@ -408,6 +411,15 @@ impl Newline {
       "thunk" => Some(Newline::Thunk),
       "none" => Some(Newline::None),
       _ => None,
+    }
+  }
+
+  /// Pitch of the line feed sound, relative to the base pitch. The trill sits a half
+  /// tone below its carriage return; the other sounds an octave below theirs.
+  fn line_feed_pitch(self) -> f32 {
+    match self {
+      Newline::Trill => RETURN_PITCH / HALF_TONE,
+      _ => 1.0,
     }
   }
 
@@ -518,7 +530,7 @@ pub fn start(
       let _ = activity.waker.set(thread::current());
       let mut synth_rng = Rng(SYNTH_SEED);
       let ticks = sound.variants(&mut synth_rng);
-      let newline_sound = newline.samples(&mut synth_rng, wave, 1.0);
+      let newline_sound = newline.samples(&mut synth_rng, wave, newline.line_feed_pitch());
       let return_sound = newline.samples(&mut synth_rng, wave, RETURN_PITCH);
       let cursor_sound = cursor.samples();
       let mixer = sink.mixer();

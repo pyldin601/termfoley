@@ -23,7 +23,7 @@ usage: termtick [options] [--] <command> [args...]
        termtick [options] --preview
 
 Runs <command> in a pseudo-terminal and plays soft computer sounds while it
-prints: blips for new text, a trill for each new line (an octave higher for a
+prints: blips for new text, a trill for each new line (a half tone higher for a
 carriage return without a new line), and a beep when the screen starts redrawing.
 
 Options:
