@@ -32,16 +32,16 @@ const NEWLINE_INTERVAL_MS: u64 = 120;
 /// Cursor moves closer together than this belong to one burst (a redraw or a
 /// spinner), which plays the cursor sound only once, at its start.
 const CURSOR_QUIET_MS: u64 = 250;
-/// The carriage return sound is the newline sound's base pitch one octave higher.
-const RETURN_PITCH: f32 = 2.0;
-/// Base pitch of the `beep` and `trill` newline sounds. Their carriage return plays
-/// one octave up, at 1.8 kHz.
-const LINE_HZ: f32 = 900.0;
-/// Their line feed plays this far below their carriage return: the gap between the
-/// two closest blip pitches.
-const LINE_FEED_GAP_HZ: f32 = 180.0;
 /// Pitch of the cursor beep's carrier.
 const CURSOR_HZ: f32 = 5340.0;
+/// The step between the cursor beep, the `beep` carriage return and the `beep` line
+/// feed, and between the `trill` carriage return and line feed: the gap between the
+/// two closest blip pitches.
+const LINE_GAP_HZ: f32 = 180.0;
+/// Carriage return pitch of the `beep` newline sound, one step below the cursor beep.
+const BEEP_RETURN_HZ: f32 = CURSOR_HZ - LINE_GAP_HZ;
+/// Carriage return pitch of the `trill` newline sound.
+const TRILL_RETURN_HZ: f32 = 1800.0;
 
 /// Shared state between the input and output threads and the audio thread.
 #[derive(Clone)]
@@ -343,19 +343,14 @@ impl Burst {
   }
 }
 
-/// A 78 ms beep: a carrier with side tones at 0.62 (-14 dB) and 1.38 (-8 dB) times
-/// its pitch, which gives it a slightly metallic ring. At the cursor's 5.34 kHz they
-/// are 2.02 kHz below and above. Fast 2.5 ms edges, and the pitch sags about 1.5%
-/// over the second half, like a tone generator under load.
+/// A 78 ms beep: a carrier with side tones 2.02 kHz below (-14 dB) and above
+/// (-8 dB), which gives it a slightly metallic ring. Fast 2.5 ms edges, and the pitch
+/// sags about 1.5% over the second half, like a tone generator under load.
 fn synth_pulse_beep(carrier: f32) -> Vec<f32> {
   let sr = SAMPLE_RATE as f32;
   let len = (sr * 0.078) as usize;
   let (attack, release) = (sr * 0.0025, sr * 0.0035);
-  let partials = [
-    (carrier, 1.0f32),
-    (carrier * (3320.0 / CURSOR_HZ), 0.2),
-    (carrier * (7360.0 / CURSOR_HZ), 0.4),
-  ];
+  let partials = [(carrier, 1.0f32), (carrier - 2020.0, 0.2), (carrier + 2020.0, 0.4)];
   let tau = 2.0 * std::f32::consts::PI;
   let mut phases = [0.0f32; 3];
   let mut out: Vec<f32> = (0..len)
@@ -390,14 +385,30 @@ fn synth_trill(freq: f32, wave: Wave, pulses: usize, on_ms: f32, off_ms: f32) ->
   out
 }
 
+/// Which of the two newline sounds: a line feed, or a carriage return without one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Line {
+  Feed,
+  Return,
+}
+
+/// The line feed pitch is one step below the carriage return pitch.
+fn line_hz(return_hz: f32, line: Line) -> f32 {
+  match line {
+    Line::Feed => return_hz - LINE_GAP_HZ,
+    Line::Return => return_hz,
+  }
+}
+
 /// The sound played when a new line starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Newline {
-  /// The cursor beep, lower: 1.62 kHz for a line feed, 180 Hz below the 1.8 kHz
-  /// carriage return.
+  /// The cursor beep in steps of 180 Hz lower: 5.16 kHz for a carriage return and
+  /// 4.98 kHz for a line feed, under the cursor's 5.34 kHz.
   Beep,
   /// Two quick pulses (22 ms on, 20 ms off) in a buzzy waveform, a short burst of
-  /// the trilling tone of a classic sci-fi console, at the same pitches as `beep`.
+  /// the trilling tone of a classic sci-fi console: 1.8 kHz for a carriage return,
+  /// 1.62 kHz for a line feed.
   Trill,
   /// One longer, low beep at 440 Hz, like a console acknowledging a line; its
   /// waveform is chosen separately.
@@ -428,21 +439,16 @@ impl Newline {
     }
   }
 
-  /// Pitch of the line feed sound, relative to the base pitch. The beep and the
-  /// trill sit 180 Hz below their carriage return; the other sounds an octave below
-  /// theirs.
-  fn line_feed_pitch(self) -> f32 {
+  /// The sound for `line`. `beep` and `trill` play their line feed 180 Hz below
+  /// their carriage return; the other sounds play their carriage return an octave up.
+  fn samples(self, rng: &mut Rng, wave: Wave, line: Line) -> Option<Vec<f32>> {
+    let pitch = match line {
+      Line::Feed => 1.0,
+      Line::Return => 2.0,
+    };
     match self {
-      Newline::Beep | Newline::Trill => RETURN_PITCH - LINE_FEED_GAP_HZ / LINE_HZ,
-      _ => 1.0,
-    }
-  }
-
-  /// The sound with every frequency multiplied by `pitch` (2.0 = one octave up).
-  fn samples(self, rng: &mut Rng, wave: Wave, pitch: f32) -> Option<Vec<f32>> {
-    match self {
-      Newline::Beep => Some(synth_pulse_beep(LINE_HZ * pitch)),
-      Newline::Trill => Some(synth_trill(LINE_HZ * pitch, wave, 2, 22.0, 20.0)),
+      Newline::Beep => Some(synth_pulse_beep(line_hz(BEEP_RETURN_HZ, line))),
+      Newline::Trill => Some(synth_trill(line_hz(TRILL_RETURN_HZ, line), wave, 2, 22.0, 20.0)),
       // Soft trapezoid envelope (~18 ms rise, ~15 ms fall): a tone, not a click.
       Newline::Low => Some(synth_wave(440.0 * pitch, 78.0, wave, 18.0, 15.0)),
       Newline::Chirp => Some(synth_sweep(3000.0 * pitch, 6000.0 * pitch, 38.0)),
@@ -546,8 +552,8 @@ pub fn start(
       let _ = activity.waker.set(thread::current());
       let mut synth_rng = Rng(SYNTH_SEED);
       let ticks = sound.variants(&mut synth_rng);
-      let newline_sound = newline.samples(&mut synth_rng, wave, newline.line_feed_pitch());
-      let return_sound = newline.samples(&mut synth_rng, wave, RETURN_PITCH);
+      let newline_sound = newline.samples(&mut synth_rng, wave, Line::Feed);
+      let return_sound = newline.samples(&mut synth_rng, wave, Line::Return);
       let cursor_sound = cursor.samples();
       let mixer = sink.mixer();
       let play = |samples: &[f32], gain: f32| {
@@ -653,14 +659,10 @@ mod tests {
   }
 
   #[test]
-  fn line_feed_is_180_hz_below_its_carriage_return() {
-    for newline in [Newline::Beep, Newline::Trill] {
-      let line_feed = LINE_HZ * newline.line_feed_pitch();
-      let carriage_return = LINE_HZ * RETURN_PITCH;
-      assert!((line_feed - 1620.0).abs() < 0.01, "{line_feed}");
-      assert!((carriage_return - line_feed - 180.0).abs() < 0.01);
-    }
-    assert_eq!(Newline::Low.line_feed_pitch(), 1.0);
+  fn line_beeps_step_down_180_hz_from_the_cursor_beep() {
+    assert_eq!(line_hz(BEEP_RETURN_HZ, Line::Return), CURSOR_HZ - 180.0);
+    assert_eq!(line_hz(BEEP_RETURN_HZ, Line::Feed), CURSOR_HZ - 360.0);
+    assert_eq!(line_hz(TRILL_RETURN_HZ, Line::Feed), 1620.0);
   }
 
   #[test]
