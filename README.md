@@ -20,6 +20,30 @@ through unchanged and only listens.
 
 ## Install
 
+### Prebuilt binaries
+
+Download the archive for your system from the [latest release](https://github.com/pyldin601/termtick/releases/latest):
+
+| System | Archive |
+|---|---|
+| macOS, Apple Silicon | `termtick-<version>-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `termtick-<version>-x86_64-apple-darwin.tar.gz` |
+| Linux, x86_64 | `termtick-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux, arm64 | `termtick-<version>-aarch64-unknown-linux-gnu.tar.gz` |
+
+Unpack it and put `termtick` on your `PATH`, for example:
+
+```sh
+tar -xzf termtick-v0.1.0-aarch64-apple-darwin.tar.gz
+sudo mv termtick-v0.1.0-aarch64-apple-darwin/termtick /usr/local/bin/
+```
+
+Each archive has a `.sha256` checksum next to it. The binaries aren't signed, so if macOS refuses to open one, clear its
+quarantine flag with `xattr -d com.apple.quarantine /usr/local/bin/termtick`. The Linux binaries need glibc 2.35 or
+newer (Ubuntu 22.04, Debian 12, Fedora 36) and the ALSA runtime library (`libasound.so.2`), which desktop systems have.
+
+### From source
+
 You need Rust 1.88 or newer ([rustup.rs](https://rustup.rs)).
 
 ```sh
@@ -127,7 +151,7 @@ or a game.
 - Sounds for errors, for finishing and for waiting on your input.
 - A config file, and sound packs (original sounds only).
 - A different timbre per agent, so you can tell several parallel agents apart by ear.
-- Windows via ConPTY, and prebuilt binaries.
+- Windows via ConPTY.
 
 ## Contributing
 

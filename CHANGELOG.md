@@ -26,3 +26,4 @@ First public version.
 - Skips the terminal echo of your own typing; mutes input-box redraws right
   after a keystroke.
 - `--preview` to audition the sounds without running a program.
+- Prebuilt binaries for macOS and Linux, x86_64 and arm64.
