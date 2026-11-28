@@ -23,13 +23,14 @@ usage: termtick [options] [--] <command> [args...]
        termtick [options] --preview
 
 Runs <command> in a pseudo-terminal and plays soft computer sounds while it
-prints: blips for new text, a trill for each new line (180 Hz higher for a
-carriage return without a new line), and a beep when the screen starts redrawing.
+prints: blips for new text, a beep for each new line (180 Hz higher for a
+carriage return without a new line), and a higher beep when the screen starts
+redrawing.
 
 Options:
   --sound <name>     sound for new text: blip (default), teletype, click
-  --newline <name>   sound for a new line: trill (default), low, chirp, double,
-                     thunk, none
+  --newline <name>   sound for a new line: beep (default), trill, low, chirp,
+                     double, thunk, none
   --wave <name>      waveform of the trill and low sounds: console (default),
                      sine, square, triangle, saw, pulse
   --cursor <name>    sound when the cursor starts moving: pulse (default), none
@@ -78,7 +79,7 @@ fn parse_args() -> Result<Options> {
   let mut opts = Options {
     volume: 0.35,
     sound: audio::Sound::Blip,
-    newline: audio::Newline::Trill,
+    newline: audio::Newline::Beep,
     wave: audio::Wave::Console,
     cursor: audio::Cursor::Pulse,
     preview: false,

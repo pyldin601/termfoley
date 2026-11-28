@@ -5,8 +5,8 @@
 
 Film-style sound feedback for your terminal. `termtick` runs a program, such as an AI agent CLI like Claude Code,
 Codex or Aider, or just your shell, and plays soft computer-console sounds while it works: blips while text streams
-onto the screen, a short trill for each new line, and a beep when the screen starts redrawing. It sounds like the
-computer terminals in old sci-fi films.
+onto the screen, a short beep for each new line, and a higher one when the screen starts redrawing. It sounds like
+the computer terminals in old sci-fi films.
 
 You can hear what an agent is doing without watching it: when it streams an answer, when it's busy redrawing its
 screen, and when it has gone quiet.
@@ -72,7 +72,7 @@ shell reports it.
 | Option | Values | Default | What it does |
 |---|---|---|---|
 | `--sound <name>` | `blip`, `teletype`, `click` | `blip` | Sound for new text. |
-| `--newline <name>` | `trill`, `low`, `chirp`, `double`, `thunk`, `none` | `trill` | Sound for a new line. |
+| `--newline <name>` | `beep`, `trill`, `low`, `chirp`, `double`, `thunk`, `none` | `beep` | Sound for a new line. |
 | `--wave <name>` | `console`, `sine`, `square`, `triangle`, `saw`, `pulse` | `console` | Waveform of the `trill` and `low` newline sounds. |
 | `--cursor <name>` | `pulse`, `none` | `pulse` | Sound played once when a program starts moving the cursor, as in a screen redraw. |
 | `--volume <0-1>` | number | `0.35` | Loudness. `0` turns sound off; termtick then only passes output through. |
@@ -85,8 +85,8 @@ shell reports it.
 | Event in the output | Default sound |
 |---|---|
 | New text | Short pure-tone blips at 4.3–5.7 kHz, at most 20 per second, evenly spaced, a little louder when text arrives faster. The character's code picks the blip, so the same character always sounds the same; text faster than that plays its latest character. |
-| Line feed | Two quick buzzy pulses at 1.62 kHz (`trill`). |
-| Carriage return without a line feed (spinners, progress bars) | The same pulses 180 Hz higher, at 1.8 kHz. With another `--newline` sound, that sound one octave higher. |
+| Line feed | The cursor beep, lower: one 78 ms metallic beep at 1.62 kHz (`beep`). |
+| Carriage return without a line feed (spinners, progress bars) | The same beep 180 Hz higher, at 1.8 kHz. `trill` uses the same two pitches; the other `--newline` sounds play one octave higher. |
 | Cursor movement (TUI redraws) | One metallic 5.3 kHz beep when a burst of cursor movement starts. A burst ends after 250 ms of quiet. |
 | Your own typing | Nothing. The echo of what you type is skipped. |
 
