@@ -8,7 +8,8 @@ cargo run --release -- claude
 cargo run --release -- --volume 0.2 codex
 ```
 
-Options: `--volume <0.0-1.0>` (default 0.35, `0` disables audio), `--` to end termtick's own options.
+Options: `--sound <blip|teletype|click>` (default blip), `--volume <0.0-1.0>` (default 0.35, `0` disables audio),
+`--preview` to hear the chosen sound without running anything, `--` to end termtick's own options.
 
 ## Status
 

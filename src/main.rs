@@ -12,19 +12,30 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use signal_hook::consts::{SIGHUP, SIGTERM, SIGWINCH};
 use signal_hook::iterator::Signals;
 
-const USAGE: &str = "usage: termtick [--volume <0.0-1.0>] [--] <command> [args...]
+const USAGE: &str = "usage: termtick [options] [--] <command> [args...]
+       termtick [--sound <name>] --preview
 
 Runs <command> in a pseudo-terminal and plays soft ticks while it prints text.
+
+Options:
+  --sound <name>     blip (default), teletype or click
+  --volume <0-1>     loudness, default 0.35; 0 turns sound off
+  --preview          play a few seconds of the chosen sound and exit
+
 Example: termtick claude";
 
 struct Options {
   volume: f32,
+  sound: audio::Sound,
+  preview: bool,
   command: Vec<String>,
 }
 
 fn parse_args() -> Result<Options> {
   let mut args = std::env::args().skip(1);
   let mut volume = 0.35;
+  let mut sound = audio::Sound::Blip;
+  let mut preview = false;
   let mut command = Vec::new();
   while let Some(arg) = args.next() {
     match arg.as_str() {
@@ -40,6 +51,12 @@ fn parse_args() -> Result<Options> {
         let v = args.next().context("--volume needs a value")?;
         volume = v.parse::<f32>().context("--volume must be a number")?.clamp(0.0, 1.0);
       }
+      "--sound" => {
+        let name = args.next().context("--sound needs a value")?;
+        sound = audio::Sound::parse(&name)
+          .with_context(|| format!("unknown sound `{name}`; choose one of: {}", audio::Sound::NAMES))?;
+      }
+      "--preview" => preview = true,
       "--" => {
         command.extend(args.by_ref());
       }
@@ -49,10 +66,15 @@ fn parse_args() -> Result<Options> {
       }
     }
   }
-  if command.is_empty() {
+  if command.is_empty() && !preview {
     bail!("{USAGE}");
   }
-  Ok(Options { volume, command })
+  Ok(Options {
+    volume,
+    sound,
+    preview,
+    command,
+  })
 }
 
 fn terminal_size() -> PtySize {
@@ -65,8 +87,29 @@ fn terminal_size() -> PtySize {
   }
 }
 
+/// Plays the chosen sound against simulated bursts of streaming text.
+fn preview(opts: &Options) -> Result<i32> {
+  let activity = audio::Activity::new();
+  let handle = audio::start(activity.clone(), opts.volume.max(0.05), opts.sound).context("no audio output")?;
+  println!("termtick: previewing `{}` (sounds: {})", format!("{:?}", opts.sound).to_lowercase(), audio::Sound::NAMES);
+  for burst in [1200u64, 400, 2000, 700] {
+    let end = std::time::Instant::now() + Duration::from_millis(burst);
+    while std::time::Instant::now() < end {
+      activity.add(4);
+      thread::sleep(Duration::from_millis(15));
+    }
+    thread::sleep(Duration::from_millis(450));
+  }
+  activity.stop();
+  let _ = handle.join();
+  Ok(0)
+}
+
 fn run() -> Result<i32> {
   let opts = parse_args()?;
+  if opts.preview {
+    return preview(&opts);
+  }
 
   let pty = native_pty_system();
   let pair = pty.openpty(terminal_size()).context("failed to open a pseudo-terminal")?;
@@ -90,7 +133,7 @@ fn run() -> Result<i32> {
 
   let activity = audio::Activity::new();
   let audio_thread = if opts.volume > 0.0 {
-    audio::start(activity.clone(), opts.volume)
+    audio::start(activity.clone(), opts.volume, opts.sound)
   } else {
     None
   };

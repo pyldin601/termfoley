@@ -69,20 +69,82 @@ impl Rng {
   }
 }
 
-/// One short mechanical tick: a noise burst through a resonant band-pass filter
-/// plus a faint body tone, both with fast exponential decay. Fully synthesized.
-fn synth_tick(rng: &mut Rng, freq: f32, len_ms: f32) -> Vec<f32> {
+/// The built-in sound styles. All are synthesized at startup; nothing is sampled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sound {
+  /// Short pure-tone beeps at random pitches, like a film computer printing a readout.
+  Blip,
+  /// A low mechanical clack, like a teleprinter.
+  Teletype,
+  /// A dry high click.
+  Click,
+}
+
+impl Sound {
+  pub const NAMES: &'static str = "blip, teletype, click";
+
+  pub fn parse(name: &str) -> Option<Sound> {
+    match name {
+      "blip" => Some(Sound::Blip),
+      "teletype" => Some(Sound::Teletype),
+      "click" => Some(Sound::Click),
+      _ => None,
+    }
+  }
+
+  fn variants(self, rng: &mut Rng) -> Vec<Vec<f32>> {
+    match self {
+      // Notes of a major pentatonic scale (C6 to D7), so random pitches never clash.
+      Sound::Blip => [1046.5, 1174.7, 1318.5, 1568.0, 1760.0, 2093.0, 2349.3]
+        .iter()
+        .map(|&f| synth_blip(f, 30.0))
+        .collect(),
+      Sound::Teletype => (0..VARIANTS)
+        .map(|_| {
+          let (freq, len_ms) = (900.0 + rng.unit() * 500.0, 22.0 + rng.unit() * 8.0);
+          synth_noise_hit(rng, freq, 3.0, len_ms, 160.0, 0.6)
+        })
+        .collect(),
+      Sound::Click => (0..VARIANTS)
+        .map(|_| {
+          let (freq, len_ms) = (2400.0 + rng.unit() * 1600.0, 9.0 + rng.unit() * 6.0);
+          synth_noise_hit(rng, freq, 6.0, len_ms, 0.0, 0.0)
+        })
+        .collect(),
+    }
+  }
+}
+
+/// A gated beep: a sine with a little third harmonic (a softened square wave), with
+/// a fast attack, flat sustain and short release, so it reads as an electronic "bip".
+fn synth_blip(freq: f32, len_ms: f32) -> Vec<f32> {
+  let sr = SAMPLE_RATE as f32;
+  let len = (sr * len_ms / 1000.0) as usize;
+  let attack = sr * 0.0015;
+  let release = sr * 0.010;
+  let tau = 2.0 * std::f32::consts::PI;
+  (0..len)
+    .map(|i| {
+      let t = i as f32 / sr;
+      let env = (i as f32 / attack).min(1.0).min((len - i) as f32 / release);
+      let wave = (tau * freq * t).sin() + 0.18 * (tau * 3.0 * freq * t).sin();
+      wave * env * 0.38
+    })
+    .collect()
+}
+
+/// A noise burst through a resonant band-pass filter, optionally with a low body
+/// tone, with fast exponential decay: clicks, clacks and other mechanical hits.
+fn synth_noise_hit(rng: &mut Rng, freq: f32, q: f32, len_ms: f32, body_hz: f32, body_gain: f32) -> Vec<f32> {
   let sr = SAMPLE_RATE as f32;
   let len = (sr * len_ms / 1000.0) as usize;
   // Biquad band-pass (RBJ cookbook, constant 0 dB peak gain).
-  let q = 6.0;
   let w0 = 2.0 * std::f32::consts::PI * freq / sr;
   let alpha = w0.sin() / (2.0 * q);
   let a0 = 1.0 + alpha;
   let (b0, b2) = (alpha / a0, -alpha / a0);
   let (a1, a2) = (-2.0 * w0.cos() / a0, (1.0 - alpha) / a0);
   let (mut x1, mut x2, mut y1, mut y2) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-  let body = freq * 0.25;
   let decay = 1000.0 / (len_ms * 0.22);
 
   let mut out = Vec::with_capacity(len);
@@ -96,25 +158,15 @@ fn synth_tick(rng: &mut Rng, freq: f32, len_ms: f32) -> Vec<f32> {
     x1 = noise;
     y2 = y1;
     y1 = y;
-    let tone = (2.0 * std::f32::consts::PI * body * t).sin() * 0.25;
-    out.push((y * 2.2 + tone) * env * attack);
+    let body = (2.0 * std::f32::consts::PI * body_hz * t).sin() * body_gain * (-t * decay * 1.5).exp();
+    out.push((y * 2.2 + body) * env.max(0.0) * attack);
   }
   out
 }
 
-fn synth_variants(rng: &mut Rng) -> Vec<Vec<f32>> {
-  (0..VARIANTS)
-    .map(|_| {
-      let freq = 2400.0 + rng.unit() * 1600.0;
-      let len_ms = 9.0 + rng.unit() * 6.0;
-      synth_tick(rng, freq, len_ms)
-    })
-    .collect()
-}
-
 /// Starts the audio thread. Returns `None` (after printing a warning) when no
 /// output device is available, so the wrapper still works silently.
-pub fn start(activity: Activity, volume: f32) -> Option<thread::JoinHandle<()>> {
+pub fn start(activity: Activity, volume: f32, sound: Sound) -> Option<thread::JoinHandle<()>> {
   let mut sink = match DeviceSinkBuilder::open_default_sink() {
     Ok(sink) => sink,
     Err(err) => {
@@ -128,7 +180,7 @@ pub fn start(activity: Activity, volume: f32) -> Option<thread::JoinHandle<()>> 
     .name("termtick-audio".into())
     .spawn(move || {
       let mut rng = Rng::seeded();
-      let ticks = synth_variants(&mut rng);
+      let ticks = sound.variants(&mut rng);
       let mixer = sink.mixer();
       let mut last = usize::MAX;
 
@@ -136,9 +188,9 @@ pub fn start(activity: Activity, volume: f32) -> Option<thread::JoinHandle<()>> 
         let pending = activity.chars.swap(0, Ordering::Relaxed);
         if pending > 0 {
           // Avoid repeating the same variant twice in a row.
-          let mut idx = (rng.next_u64() as usize) % VARIANTS;
+          let mut idx = (rng.next_u64() as usize) % ticks.len();
           if idx == last {
-            idx = (idx + 1) % VARIANTS;
+            idx = (idx + 1) % ticks.len();
           }
           last = idx;
           // Busier bursts sound a little louder, with slight random variation.
