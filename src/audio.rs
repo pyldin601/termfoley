@@ -18,11 +18,14 @@ const JITTER_MS: u64 = 14;
 /// Output arriving this soon after a keystroke is treated as the echo of the
 /// user's own typing (and the input box redraw) and stays silent.
 const INPUT_ECHO_MS: u64 = 150;
+/// Shortest gap between two newline sounds, so a multi-line redraw plays once.
+const NEWLINE_INTERVAL_MS: u64 = 120;
 
 /// Shared state between the input and output threads and the audio thread.
 #[derive(Clone)]
 pub struct Activity {
   chars: Arc<AtomicUsize>,
+  newlines: Arc<AtomicUsize>,
   stop: Arc<AtomicBool>,
   started: Instant,
   /// Milliseconds since `started` of the last keystroke, plus one; 0 means none yet.
@@ -33,6 +36,7 @@ impl Activity {
   pub fn new() -> Self {
     Activity {
       chars: Arc::new(AtomicUsize::new(0)),
+      newlines: Arc::new(AtomicUsize::new(0)),
       stop: Arc::new(AtomicBool::new(false)),
       started: Instant::now(),
       last_input: Arc::new(AtomicU64::new(0)),
@@ -48,16 +52,18 @@ impl Activity {
     self.last_input.store(self.now_ms() + 1, Ordering::Relaxed);
   }
 
-  /// Records `n` newly printed characters, unless they are likely an input echo.
-  pub fn add(&self, n: usize) {
-    if n == 0 {
+  /// Records newly printed characters and line feeds, unless they are likely an
+  /// input echo.
+  pub fn add(&self, chars: usize, newlines: usize) {
+    if chars == 0 && newlines == 0 {
       return;
     }
     let last = self.last_input.load(Ordering::Relaxed);
     if last != 0 && self.now_ms() + 1 - last < INPUT_ECHO_MS {
       return;
     }
-    self.chars.fetch_add(n, Ordering::Relaxed);
+    self.chars.fetch_add(chars, Ordering::Relaxed);
+    self.newlines.fetch_add(newlines, Ordering::Relaxed);
   }
 
   pub fn stop(&self) {
@@ -139,6 +145,68 @@ impl Sound {
   }
 }
 
+/// The sound played when a new line starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Newline {
+  /// One longer, lower beep (2.7 kHz), like a console acknowledging a line.
+  Low,
+  /// A quick rising pitch sweep (3 to 6 kHz).
+  Chirp,
+  /// Two short beeps, high then lower.
+  Double,
+  /// A soft mechanical thud, like a carriage return.
+  Thunk,
+  /// No newline sound; line feeds are silent.
+  None,
+}
+
+impl Newline {
+  pub const NAMES: &'static str = "low, chirp, double, thunk, none";
+
+  pub fn parse(name: &str) -> Option<Newline> {
+    match name {
+      "low" => Some(Newline::Low),
+      "chirp" => Some(Newline::Chirp),
+      "double" => Some(Newline::Double),
+      "thunk" => Some(Newline::Thunk),
+      "none" => Some(Newline::None),
+      _ => None,
+    }
+  }
+
+  fn samples(self, rng: &mut Rng) -> Option<Vec<f32>> {
+    match self {
+      Newline::Low => Some(synth_blip(2720.0, 70.0)),
+      Newline::Chirp => Some(synth_sweep(3000.0, 6000.0, 38.0)),
+      Newline::Double => {
+        let mut out = synth_blip(5340.0, 16.0);
+        out.extend(std::iter::repeat_n(0.0, (SAMPLE_RATE as usize) * 22 / 1000));
+        out.extend(synth_blip(4270.0, 24.0));
+        Some(out)
+      }
+      Newline::Thunk => Some(synth_noise_hit(rng, 650.0, 2.0, 40.0, 140.0, 0.9)),
+      Newline::None => None,
+    }
+  }
+}
+
+/// A gated sine whose pitch glides exponentially from `from` to `to`.
+fn synth_sweep(from: f32, to: f32, len_ms: f32) -> Vec<f32> {
+  let sr = SAMPLE_RATE as f32;
+  let len = (sr * len_ms / 1000.0) as usize;
+  let attack = sr * 0.001;
+  let release = sr * 0.006;
+  let mut phase = 0.0f32;
+  (0..len)
+    .map(|i| {
+      let freq = from * (to / from).powf(i as f32 / len as f32);
+      phase += 2.0 * std::f32::consts::PI * freq / sr;
+      let env = (i as f32 / attack).min(1.0).min((len - i) as f32 / release);
+      phase.sin() * env * 0.30
+    })
+    .collect()
+}
+
 /// A gated beep: a pure sine with a fast attack, flat sustain and short release, so it
 /// reads as an electronic "bip".
 fn synth_blip(freq: f32, len_ms: f32) -> Vec<f32> {
@@ -189,7 +257,7 @@ fn synth_noise_hit(rng: &mut Rng, freq: f32, q: f32, len_ms: f32, body_hz: f32, 
 
 /// Starts the audio thread. Returns `None` (after printing a warning) when no
 /// output device is available, so the wrapper still works silently.
-pub fn start(activity: Activity, volume: f32, sound: Sound) -> Option<thread::JoinHandle<()>> {
+pub fn start(activity: Activity, volume: f32, sound: Sound, newline: Newline) -> Option<thread::JoinHandle<()>> {
   let mut sink = match DeviceSinkBuilder::open_default_sink() {
     Ok(sink) => sink,
     Err(err) => {
@@ -204,12 +272,25 @@ pub fn start(activity: Activity, volume: f32, sound: Sound) -> Option<thread::Jo
     .spawn(move || {
       let mut rng = Rng::seeded();
       let ticks = sound.variants(&mut rng);
+      let newline_sound = newline.samples(&mut rng);
       let mixer = sink.mixer();
+      let play = |samples: &[f32], gain: f32| {
+        let samples: Vec<f32> = samples.iter().map(|s| s * gain).collect();
+        mixer.add(SamplesBuffer::new(nz!(1), nz!(48_000), samples));
+      };
       let mut last = usize::MAX;
+      let mut last_newline: Option<Instant> = None;
 
       while !activity.stop.load(Ordering::Relaxed) {
         let pending = activity.chars.swap(0, Ordering::Relaxed);
-        if pending > 0 {
+        let lines = activity.newlines.swap(0, Ordering::Relaxed);
+        let newline_due = last_newline.is_none_or(|t| t.elapsed() >= Duration::from_millis(NEWLINE_INTERVAL_MS));
+        if let (Some(nl), true, true) = (&newline_sound, lines > 0, newline_due) {
+          // The line sound takes this slot instead of a character tick.
+          play(nl, volume * 0.9);
+          last_newline = Some(Instant::now());
+          thread::sleep(Duration::from_millis(BASE_INTERVAL_MS));
+        } else if pending > 0 {
           // Avoid repeating the same variant twice in a row.
           let mut idx = (rng.next_u64() as usize) % ticks.len();
           if idx == last {
@@ -219,8 +300,7 @@ pub fn start(activity: Activity, volume: f32, sound: Sound) -> Option<thread::Jo
           // Busier bursts sound a little louder, with slight random variation.
           let density = (pending as f32 / 40.0).min(1.0);
           let gain = volume * (0.55 + 0.35 * density + 0.1 * rng.unit());
-          let samples: Vec<f32> = ticks[idx].iter().map(|s| s * gain).collect();
-          mixer.add(SamplesBuffer::new(nz!(1), nz!(48_000), samples));
+          play(&ticks[idx], gain);
           let jitter = rng.next_u64() % (JITTER_MS * 2 + 1);
           thread::sleep(Duration::from_millis(BASE_INTERVAL_MS - JITTER_MS + jitter));
         } else {
@@ -240,13 +320,15 @@ mod tests {
   #[test]
   fn output_right_after_input_is_muted() {
     let a = Activity::new();
-    a.add(5);
+    a.add(5, 1);
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 5);
+    assert_eq!(a.newlines.swap(0, Ordering::Relaxed), 1);
     a.input();
-    a.add(3);
+    a.add(3, 1);
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 0);
+    assert_eq!(a.newlines.swap(0, Ordering::Relaxed), 0);
     thread::sleep(Duration::from_millis(INPUT_ECHO_MS + 20));
-    a.add(4);
+    a.add(4, 0);
     assert_eq!(a.chars.swap(0, Ordering::Relaxed), 4);
   }
 }

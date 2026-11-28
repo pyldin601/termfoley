@@ -11,6 +11,15 @@ enum State {
   StrEscape,
 }
 
+/// What a chunk of output printed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+  /// Visible non-space characters.
+  pub chars: usize,
+  /// Line feeds.
+  pub newlines: usize,
+}
+
 #[derive(Debug)]
 pub struct PrintableCounter {
   state: State,
@@ -21,10 +30,10 @@ impl PrintableCounter {
     PrintableCounter { state: State::Ground }
   }
 
-  /// Returns how many printable characters `bytes` contains. State carries over
+  /// Counts printable characters and line feeds in `bytes`. State carries over
   /// between calls, so sequences split across reads are handled.
-  pub fn count(&mut self, bytes: &[u8]) -> usize {
-    let mut n = 0;
+  pub fn count(&mut self, bytes: &[u8]) -> Counts {
+    let mut n = Counts::default();
     for &b in bytes {
       self.state = match self.state {
         State::Ground => match b {
@@ -32,7 +41,11 @@ impl PrintableCounter {
           // UTF-8 continuation bytes don't start a new character.
           0x80..=0xbf => State::Ground,
           0x21..=0x7e | 0xc0..=0xff => {
-            n += 1;
+            n.chars += 1;
+            State::Ground
+          }
+          b'\n' => {
+            n.newlines += 1;
             State::Ground
           }
           _ => State::Ground,
@@ -68,22 +81,32 @@ impl PrintableCounter {
 mod tests {
   use super::*;
 
+  fn chars(c: Counts) -> usize {
+    c.chars
+  }
+
   #[test]
   fn counts_plain_text_without_spaces() {
-    assert_eq!(PrintableCounter::new().count(b"hello world\r\n"), 10);
+    assert_eq!(
+      PrintableCounter::new().count(b"hello world\r\nok\n"),
+      Counts {
+        chars: 12,
+        newlines: 2
+      }
+    );
   }
 
   #[test]
   fn skips_csi_and_osc() {
     let mut c = PrintableCounter::new();
-    assert_eq!(c.count(b"\x1b[1;31mred\x1b[0m\x1b]0;title\x07!"), 4);
+    assert_eq!(chars(c.count(b"\x1b[1;31mred\x1b[0m\x1b]0;title\x07!")), 4);
   }
 
   #[test]
   fn handles_split_sequences_and_utf8() {
     let mut c = PrintableCounter::new();
-    assert_eq!(c.count(b"\x1b[3"), 0);
-    assert_eq!(c.count(b"8;5;1mab"), 2);
-    assert_eq!(c.count("héllo ✓".as_bytes()), 6);
+    assert_eq!(chars(c.count(b"\x1b[3")), 0);
+    assert_eq!(chars(c.count(b"8;5;1mab")), 2);
+    assert_eq!(chars(c.count("héllo ✓".as_bytes())), 6);
   }
 }
