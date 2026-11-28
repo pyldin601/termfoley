@@ -148,7 +148,7 @@ impl Sound {
 /// The sound played when a new line starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Newline {
-  /// One longer, lower beep (2.7 kHz), like a console acknowledging a line.
+  /// One longer, low beep at 440 Hz, like a console acknowledging a line.
   Low,
   /// A quick rising pitch sweep (3 to 6 kHz).
   Chirp,
@@ -176,7 +176,7 @@ impl Newline {
 
   fn samples(self, rng: &mut Rng) -> Option<Vec<f32>> {
     match self {
-      Newline::Low => Some(synth_blip(2720.0, 70.0)),
+      Newline::Low => Some(synth_blip(440.0, 70.0)),
       Newline::Chirp => Some(synth_sweep(3000.0, 6000.0, 38.0)),
       Newline::Double => {
         let mut out = synth_blip(5340.0, 16.0);
