@@ -117,10 +117,11 @@ impl Sound {
 
   fn variants(self, rng: &mut Rng) -> Vec<Vec<f32>> {
     match self {
-      // Notes of a major pentatonic scale (C7 to D8), so random pitches never clash.
-      Sound::Blip => [2093.0, 2349.3, 2637.0, 3136.0, 3520.0, 4186.0, 4698.6]
+      // A narrow spread around 10 kHz: high enough to read as a "data" chirp, with
+      // just enough variation that a stream of blips doesn't sound like one tone.
+      Sound::Blip => [8800.0, 9400.0, 10000.0, 10600.0, 11200.0]
         .iter()
-        .map(|&f| synth_blip(f, 22.0))
+        .map(|&f| synth_blip(f, 18.0))
         .collect(),
       Sound::Teletype => (0..VARIANTS)
         .map(|_| {
@@ -138,20 +139,19 @@ impl Sound {
   }
 }
 
-/// A gated beep: a sine with a little third harmonic (a softened square wave), with
-/// a fast attack, flat sustain and short release, so it reads as an electronic "bip".
+/// A gated beep: a pure sine with a fast attack, flat sustain and short release, so it
+/// reads as an electronic "bip". No harmonics: at ~10 kHz they would exceed Nyquist and alias.
 fn synth_blip(freq: f32, len_ms: f32) -> Vec<f32> {
   let sr = SAMPLE_RATE as f32;
   let len = (sr * len_ms / 1000.0) as usize;
   let attack = sr * 0.0015;
-  let release = sr * 0.010;
+  let release = sr * 0.008;
   let tau = 2.0 * std::f32::consts::PI;
   (0..len)
     .map(|i| {
       let t = i as f32 / sr;
       let env = (i as f32 / attack).min(1.0).min((len - i) as f32 / release);
-      let wave = (tau * freq * t).sin() + 0.08 * (tau * 3.0 * freq * t).sin();
-      wave * env * 0.30
+      (tau * freq * t).sin() * env * 0.30
     })
     .collect()
 }
