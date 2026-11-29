@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
 - `foley-shell --setup` marks the shell you use now as `(current)` in its list.
 
 ## [0.2.0] - 2026-11-29
@@ -48,5 +50,6 @@ First public version.
 - `--preview` to audition the sounds without running a program.
 - Prebuilt binaries for macOS and Linux, x86_64 and arm64.
 
-[Unreleased]: https://github.com/pyldin601/termfoley/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/pyldin601/termfoley/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/pyldin601/termfoley/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/pyldin601/termfoley/releases/tag/v0.2.0
