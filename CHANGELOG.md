@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
 - One-line install for macOS and Linux:
   `curl -fsSL https://raw.githubusercontent.com/pyldin601/termfoley/master/install.sh | sh`.
   It picks the right release, checks its checksum and installs into
@@ -44,5 +46,6 @@ First public version.
 - `--preview` to audition the sounds without running a program.
 - Prebuilt binaries for macOS and Linux, x86_64 and arm64.
 
-[Unreleased]: https://github.com/pyldin601/termfoley/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/pyldin601/termfoley/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/pyldin601/termfoley/releases/tag/v0.2.0
 [0.1.0]: https://github.com/pyldin601/termfoley/releases/tag/v0.1.0
