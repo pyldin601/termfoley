@@ -48,4 +48,3 @@ First public version.
 
 [Unreleased]: https://github.com/pyldin601/termfoley/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/pyldin601/termfoley/releases/tag/v0.2.0
-[0.1.0]: https://github.com/pyldin601/termfoley/releases/tag/v0.1.0
