@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 - `foley-shell --setup` uses colors: questions in bold, shells in cyan, `(current)` and success in green,
   warnings in yellow. Set `NO_COLOR` (or use `TERM=dumb`) for plain text.
+- `foley-shell --setup` opens with the termfoley logo.
 
 ## [0.2.1] - 2026-11-29
 

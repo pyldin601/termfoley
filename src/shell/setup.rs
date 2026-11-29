@@ -15,6 +15,15 @@ use crate::runtime::{self, usable_shell};
 
 const ETC_SHELLS: &str = "/etc/shells";
 
+/// The termfoley logo, the same as at the top of the README.
+const LOGO: &str = r"  __                        _____      .__
+_/  |_  ___________  ______/ ____\____ |  |   ____ ___.__.
+\   __\/ __ \_  __ \/     \   __\/  _ \|  | _/ __ <   |  |
+ |  | \  ___/|  | \/  Y Y  \  | (  <_> )  |_\  ___/\___  |
+ |__|  \___  >__|  |__|_|  /__|  \____/|____/\___  > ____|
+           \/            \/                      \/\/
+";
+
 #[derive(Debug, Default, PartialEq)]
 pub struct SetupArgs {
   pub shell: Option<PathBuf>,
@@ -297,6 +306,12 @@ pub fn run(args: &[OsString]) -> i32 {
   let mut tty = Tty::open().ok();
   // Without a terminal, output goes to stdout, which is no terminal either: keep it plain.
   let style = tty.as_ref().map_or(Style::PLAIN, |tty| tty.style);
+  if let Some(tty) = tty.as_mut() {
+    for line in LOGO.lines() {
+      tty.say(&style.cyan(line));
+    }
+    tty.say("");
+  }
 
   let shell = match (opts.shell, tty.as_mut()) {
     (Some(shell), _) => {
@@ -573,6 +588,12 @@ mod tests {
     // An empty NO_COLOR doesn't count, per no-color.org.
     assert_eq!(Style::for_terminal(Some(OsStr::new("")), None), on);
     assert_eq!(Style::PLAIN.yellow("hi"), "hi");
+  }
+
+  #[test]
+  fn logo_matches_the_readme() {
+    assert!(include_str!("../../README.md").contains(LOGO));
+    assert_eq!(LOGO.lines().count(), 6);
   }
 
   #[test]
