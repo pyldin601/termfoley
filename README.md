@@ -23,9 +23,7 @@ through unchanged and only listens.
 `termtick --demo` plays a scripted sci-fi scene of a hacker breaking into a fictional military network. Turn the sound
 on:
 
-<video src="https://github.com/pyldin601/termtick/raw/master/assets/termtick_demo.mp4" controls width="720"></video>
-
-If the player doesn't show, [watch the video here](assets/termtick_demo.mp4).
+https://github.com/user-attachments/assets/a151eab7-48af-4edd-8cd1-a31b3a3d068e
 
 ## Install
 
