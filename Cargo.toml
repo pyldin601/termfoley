@@ -1,16 +1,20 @@
 [package]
-name = "termtick"
+name = "termfoley"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Film-style sound feedback for AI agent CLIs and any terminal program: soft blips while text streams in."
 authors = ["Roman Lakhtadyr"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/pyldin601/termtick"
+repository = "https://github.com/pyldin601/termfoley"
 readme = "README.md"
 keywords = ["terminal", "pty", "sound", "cli", "ai"]
 categories = ["command-line-utilities", "multimedia::audio"]
 exclude = [".github/", ".idea/"]
+
+[[bin]]
+name = "foley"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"

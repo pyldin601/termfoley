@@ -6,10 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Renamed from termtick to termfoley. The command is now `foley`, the nesting
+  variable `FOLEY` and the release archives `termfoley-<version>-<target>`.
 - `--demo`: a scripted sci-fi hacking scene that shows off the sounds, with the
   hacker's typing silent like your own.
-- termtick inside termtick no longer plays every sound twice: the inner one runs
-  its command directly (it sees `TERMTICK=1`, which termtick now sets), and a
+- foley inside foley no longer plays every sound twice: the inner one runs its
+  command directly (it sees `FOLEY=1`, which foley now sets), and a
   nested `--preview` or `--demo` keeps the outer one quiet while it plays.
 
 ## [0.1.0] - 2026-11-28
@@ -34,5 +36,5 @@ First public version.
 - `--preview` to audition the sounds without running a program.
 - Prebuilt binaries for macOS and Linux, x86_64 and arm64.
 
-[Unreleased]: https://github.com/pyldin601/termtick/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/pyldin601/termtick/releases/tag/v0.1.0
+[Unreleased]: https://github.com/pyldin601/termfoley/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/pyldin601/termfoley/releases/tag/v0.1.0

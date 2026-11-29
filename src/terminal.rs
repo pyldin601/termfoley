@@ -1,5 +1,5 @@
 //! Puts the real terminal into raw mode, keeps track of the terminal modes the
-//! wrapped program switches on, and restores both when termtick exits.
+//! wrapped program switches on, and restores both when foley exits.
 
 use std::io::Write;
 use std::sync::Mutex;

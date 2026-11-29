@@ -1,4 +1,4 @@
-//! `termtick --demo`: a scripted scene of a hacker breaking into an abstract
+//! `foley --demo`: a scripted scene of a hacker breaking into an abstract
 //! military network, to show off every sound. The scene's output goes through
 //! the same classifier as a real program's, and the hacker's keystrokes go
 //! through echo matching, so the typing stays silent just like your own.

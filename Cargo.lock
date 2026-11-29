@@ -918,7 +918,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "termtick"
+name = "termfoley"
 version = "0.1.0"
 dependencies = [
  "anyhow",

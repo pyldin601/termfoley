@@ -568,7 +568,7 @@ pub fn start(
   sink.log_on_drop(false);
 
   let handle = thread::Builder::new()
-    .name("termtick-audio".into())
+    .name("foley-audio".into())
     .spawn(move || {
       let _ = activity.waker.set(thread::current());
       let mut synth_rng = Rng(SYNTH_SEED);

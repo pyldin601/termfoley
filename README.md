@@ -1,13 +1,13 @@
-# termtick
+# termfoley
 
-[![CI](https://github.com/pyldin601/termtick/actions/workflows/ci.yml/badge.svg)](https://github.com/pyldin601/termtick/actions/workflows/ci.yml)
+[![CI](https://github.com/pyldin601/termfoley/actions/workflows/ci.yml/badge.svg)](https://github.com/pyldin601/termfoley/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
-Sci-fi computer sounds for your terminal. termtick wraps any program, such as Claude Code, Codex or your shell, and
+Sci-fi computer sounds for your terminal. termfoley wraps any program, such as Claude Code, Codex or your shell, and
 blips while text streams in, so you can hear an agent working without watching it. Output passes through unchanged.
 
 ```sh
-termtick claude
+foley claude
 ```
 
 ## Demo
@@ -19,21 +19,21 @@ https://github.com/user-attachments/assets/a151eab7-48af-4edd-8cd1-a31b3a3d068e
 ## Install
 
 Download a binary for macOS or Linux (x86_64 or arm64) from the
-[latest release](https://github.com/pyldin601/termtick/releases/latest), unpack it and put `termtick` on your `PATH`:
+[latest release](https://github.com/pyldin601/termfoley/releases/latest), unpack it and put `foley` on your `PATH`:
 
 ```sh
-tar -xzf termtick-v0.1.0-aarch64-apple-darwin.tar.gz
-sudo mv termtick-v0.1.0-aarch64-apple-darwin/termtick /usr/local/bin/
+tar -xzf termfoley-v0.2.0-aarch64-apple-darwin.tar.gz
+sudo mv termfoley-v0.2.0-aarch64-apple-darwin/foley /usr/local/bin/
 ```
 
 Or build it with Rust 1.88+:
 
 ```sh
-cargo install --git https://github.com/pyldin601/termtick
+cargo install --git https://github.com/pyldin601/termfoley
 ```
 
 - **macOS:** the binaries aren't signed; if macOS blocks one, run
-  `xattr -d com.apple.quarantine /usr/local/bin/termtick`.
+  `xattr -d com.apple.quarantine /usr/local/bin/foley`.
 - **Linux:** needs ALSA (`libasound.so.2`, present on desktops) and glibc 2.35+. Building needs
   `libasound2-dev pkg-config` (Debian, Ubuntu) or `alsa-lib-devel pkgconf` (Fedora).
 - **Windows** isn't supported yet.
@@ -41,11 +41,11 @@ cargo install --git https://github.com/pyldin601/termtick
 ## Usage
 
 ```sh
-termtick claude                # any command, with sound
-termtick --volume 0.2 codex    # quieter
-termtick --preview             # hear the sounds
-termtick --demo                # a scripted sci-fi hacking scene
-termtick -- ls --color=always  # `--` ends termtick's options
+foley claude                # any command, with sound
+foley --volume 0.2 codex    # quieter
+foley --preview             # hear the sounds
+foley --demo                # a scripted sci-fi hacking scene
+foley -- ls --color=always  # `--` ends foley's options
 ```
 
 | Option | Values (default first) | |
@@ -56,8 +56,8 @@ termtick -- ls --color=always  # `--` ends termtick's options
 | `--cursor` | `pulse`, `none` | Beep when a screen redraw starts. |
 | `--volume` | `0.35`, any number from 0 to 1 | `0` is silent. |
 
-termtick exits with the program's exit code (128 + signal number if a signal killed it). A termtick started inside
-another one, which it detects through `TERMTICK=1`, just runs its command, so sounds never play twice.
+`foley` exits with the program's exit code (128 + signal number if a signal killed it). A foley started inside
+another one, which it detects through `FOLEY=1`, just runs its command, so sounds never play twice.
 
 ## What you hear
 
@@ -66,15 +66,15 @@ another one, which it detects through `TERMTICK=1`, just runs its command, so so
 | Text | Short pure-tone blips at 4.3–5.7 kHz, up to 20 a second. Each character code has its own blip. |
 | New line, carriage return | The blip for code 10 or 13, like any other character. |
 | Cursor moves (TUI redraws) | One metallic 5.3 kHz beep per burst of redrawing. |
-| Your typing | Nothing: termtick skips the echo of what you type. |
+| Your typing | Nothing: termfoley skips the echo of what you type. |
 
 All sounds are synthesized in code. There are no audio files and nothing sampled from films or games.
 
 ## How it works
 
-termtick runs the program in a pseudo-terminal and reads its output through a small parser that sorts it into text,
+termfoley runs the program in a pseudo-terminal and reads its output through a small parser that sorts it into text,
 line breaks and cursor moves, skipping escape sequences and the echo of your keystrokes. An audio thread plays the
-matching sounds with low latency. On exit, even after a crash, termtick switches off any terminal modes the program
+matching sounds with low latency. On exit, even after a crash, termfoley switches off any terminal modes the program
 left on, such as the alternate screen, mouse reporting or a hidden cursor.
 
 **Limitations:** full-screen TUIs like Claude Code redraw often, and those redraws can blip too. No Windows support

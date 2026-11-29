@@ -13,14 +13,14 @@ use crate::terminal::TerminalModes;
 
 /// At most this many CSI parameters are kept; later ones are ignored.
 const MAX_CSI_PARAMS: usize = 32;
-/// Longest OSC payload that is checked for a termtick command.
+/// Longest OSC payload that is checked for a foley command.
 const MAX_OSC: usize = 32;
 
-/// A private OSC sequence that tells an outer termtick to stay silent, sent by a
+/// A private OSC sequence that tells an outer foley to stay silent, sent by a
 /// nested `--demo` or `--preview` that plays its own sounds. Terminals ignore it.
-pub const QUIET_ON: &[u8] = b"\x1b]7770;termtick-quiet=1\x07";
+pub const QUIET_ON: &[u8] = b"\x1b]7770;foley-quiet=1\x07";
 /// Ends `QUIET_ON`.
-pub const QUIET_OFF: &[u8] = b"\x1b]7770;termtick-quiet=0\x07";
+pub const QUIET_OFF: &[u8] = b"\x1b]7770;foley-quiet=0\x07";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
@@ -110,9 +110,9 @@ pub struct PrintableCounter {
   code: Option<u32>,
   modes: TerminalModes,
   /// The payload of the OSC sequence being read, while it is short enough to be a
-  /// termtick command.
+  /// foley command.
   osc: Option<Vec<u8>>,
-  /// A nested termtick asked for silence (`QUIET_ON`).
+  /// A nested foley asked for silence (`QUIET_ON`).
   quiet: bool,
 }
 
@@ -164,11 +164,11 @@ impl PrintableCounter {
     n
   }
 
-  /// An OSC sequence ended; act on it if it is a termtick command.
+  /// An OSC sequence ended; act on it if it is a foley command.
   fn finish_osc(&mut self) {
     match self.osc.take().as_deref() {
-      Some(b"7770;termtick-quiet=1") => self.quiet = true,
-      Some(b"7770;termtick-quiet=0") => self.quiet = false,
+      Some(b"7770;foley-quiet=1") => self.quiet = true,
+      Some(b"7770;foley-quiet=0") => self.quiet = false,
       _ => {}
     }
   }
@@ -493,7 +493,7 @@ mod tests {
   }
 
   #[test]
-  fn a_nested_termtick_can_ask_for_quiet() {
+  fn a_nested_foley_can_ask_for_quiet() {
     let mut c = PrintableCounter::new();
     let mut quiet = QUIET_ON.to_vec();
     quiet.extend_from_slice(b"text\n");
@@ -503,7 +503,7 @@ mod tests {
     assert_eq!(c.count(b"back\n").chars, 4);
     // Other OSC sequences, and ST as the terminator, work as before.
     assert_eq!(c.count(b"\x1b]7770;other\x1b\\ok").chars, 2);
-    assert_eq!(c.count(b"\x1b]7770;termtick-quiet=1\x1b\\x").chars, 0);
+    assert_eq!(c.count(b"\x1b]7770;foley-quiet=1\x1b\\x").chars, 0);
   }
 
   #[test]

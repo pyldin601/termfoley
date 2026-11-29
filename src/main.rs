@@ -1,4 +1,4 @@
-//! termtick: runs a program in a pseudo-terminal and plays film-style computer
+//! termfoley (the `foley` command): runs a program in a pseudo-terminal and plays film-style computer
 //! sounds while it prints.
 
 mod audio;
@@ -21,9 +21,9 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGWINCH};
 use signal_hook::iterator::Signals;
 
 const USAGE: &str = "\
-usage: termtick [options] [--] <command> [args...]
-       termtick [options] --preview
-       termtick [options] --demo
+usage: foley [options] [--] <command> [args...]
+       foley [options] --preview
+       foley [options] --demo
 
 Runs <command> in a pseudo-terminal and plays soft computer sounds while it
 prints: blips for new text and new lines, and a beep when the screen starts
@@ -42,11 +42,11 @@ Options:
   -h, --help         show this help
   -V, --version      show the version
 
-Example: termtick claude";
+Example: foley claude";
 
-/// Set in the environment of programs termtick runs, so a termtick started inside
+/// Set in the environment of programs foley runs, so a foley started inside
 /// one knows another is already sounding its output.
-const NESTED_VAR: &str = "TERMTICK";
+const NESTED_VAR: &str = "FOLEY";
 
 /// After a termination signal the program gets this long to exit before the
 /// next, stronger signal is sent.
@@ -106,7 +106,7 @@ fn parse_args() -> Result<Options> {
         std::process::exit(0);
       }
       "-V" | "--version" => {
-        println!("termtick {}", env!("CARGO_PKG_VERSION"));
+        println!("termfoley {}", env!("CARGO_PKG_VERSION"));
         std::process::exit(0);
       }
       "--volume" => {
@@ -200,7 +200,7 @@ fn preview(opts: &Options) -> Result<i32> {
   let handle = start_audio(&activity, opts)?;
   let name = |d: &dyn std::fmt::Debug| format!("{d:?}").to_lowercase();
   println!(
-    "termtick: previewing sound `{}`, newline `{}`, wave `{}`, cursor `{}`",
+    "foley: previewing sound `{}`, newline `{}`, wave `{}`, cursor `{}`",
     name(&opts.sound),
     name(&opts.newline),
     name(&opts.wave),
@@ -295,7 +295,7 @@ fn exit_code(status: &ExitStatus) -> i32 {
 }
 
 /// If any thread panics, restore the terminal and stop the program: a broken
-/// termtick must not leave the terminal in raw mode or the program running.
+/// foley must not leave the terminal in raw mode or the program running.
 fn install_panic_hook() {
   let default_hook = std::panic::take_hook();
   std::panic::set_hook(Box::new(move |info| {
@@ -306,12 +306,12 @@ fn install_panic_hook() {
   }));
 }
 
-/// Whether this termtick runs inside another one.
+/// Whether this foley runs inside another one.
 fn nested() -> bool {
   std::env::var_os(NESTED_VAR).is_some_and(|v| !v.is_empty())
 }
 
-/// Keeps an outer termtick quiet while a nested `--preview` or `--demo` plays its
+/// Keeps an outer foley quiet while a nested `--preview` or `--demo` plays its
 /// own sounds, so they don't play twice. Ends the quiet on drop and on termination
 /// signals.
 struct OuterQuiet {
@@ -363,7 +363,7 @@ fn run() -> Result<i32> {
     return demo(&opts);
   }
   if nested() {
-    // The outer termtick already sounds this program's output: just run it.
+    // The outer foley already sounds this program's output: just run it.
     let err = std::process::Command::new(&opts.command[0])
       .args(&opts.command[1..])
       .exec();
@@ -380,7 +380,7 @@ fn run() -> Result<i32> {
     match start_audio(&activity, &opts) {
       Ok(handle) => Some(handle),
       Err(err) => {
-        eprintln!("termtick: {err:#}; running silently");
+        eprintln!("foley: {err:#}; running silently");
         None
       }
     }
@@ -532,7 +532,7 @@ fn main() {
     Ok(code) => code,
     Err(err) => {
       terminal::restore();
-      eprintln!("termtick: {err:#}");
+      eprintln!("foley: {err:#}");
       1
     }
   };

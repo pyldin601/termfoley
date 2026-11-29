@@ -1,4 +1,4 @@
-# Builds termtick for macOS and Linux (x86_64 and arm64) and publishes a GitHub
+# Builds termfoley for macOS and Linux (x86_64 and arm64) and publishes a GitHub
 # Release with the archives.
 #
 # To release: set `version` in Cargo.toml, move the CHANGELOG entries under that
@@ -60,18 +60,18 @@ jobs:
       - name: Smoke test
         # The Intel macOS binary can't run natively on the Apple Silicon runner.
         if: matrix.target != 'x86_64-apple-darwin'
-        run: target/${{ matrix.target }}/release/termtick --version
+        run: target/${{ matrix.target }}/release/foley --version
       - name: Package
         run: |
-          name="termtick-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="termfoley-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir "$name"
-          cp "target/${{ matrix.target }}/release/termtick" README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$name/"
+          cp "target/${{ matrix.target }}/release/foley" README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$name/"
           tar -czf "$name.tar.gz" "$name"
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: termtick-*.tar.gz*
+          path: termfoley-*.tar.gz*
           if-no-files-found: error
 
   release:
@@ -91,4 +91,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >
           gh release create "$GITHUB_REF_NAME" dist/*
-          --repo "$GITHUB_REPOSITORY" --title "termtick $GITHUB_REF_NAME" --generate-notes
+          --repo "$GITHUB_REPOSITORY" --title "termfoley $GITHUB_REF_NAME" --generate-notes
