@@ -1,4 +1,11 @@
-# termfoley
+```text
+  __                        _____      .__
+_/  |_  ___________  ______/ ____\____ |  |   ____ ___.__.
+\   __\/ __ \_  __ \/     \   __\/  _ \|  | _/ __ <   |  |
+ |  | \  ___/|  | \/  Y Y  \  | (  <_> )  |_\  ___/\___  |
+ |__|  \___  >__|  |__|_|  /__|  \____/|____/\___  > ____|
+           \/            \/                      \/\/
+```
 
 [![CI](https://github.com/pyldin601/termfoley/actions/workflows/ci.yml/badge.svg)](https://github.com/pyldin601/termfoley/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
