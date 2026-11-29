@@ -42,3 +42,60 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.88
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --locked
+
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck --shell=sh install.sh
+
+  install:
+    name: Install script (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ALSA
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: foley-shell doesn't link the audio stack
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then libs=$(ldd target/release/foley-shell); else libs=$(otool -L target/release/foley-shell); fi
+          echo "$libs"
+          if echo "$libs" | grep -Ei 'asound|CoreAudio|AudioToolbox'; then
+            echo "foley-shell links audio libraries" >&2
+            exit 1
+          fi
+      - name: Package like the release workflow
+        run: |
+          name=termfoley-ci-test
+          mkdir "$name"
+          cp target/release/foley target/release/foley-shell README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$name/"
+          tar -czf "$RUNNER_TEMP/$name.tar.gz" "$name"
+          (cd "$RUNNER_TEMP" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+      - name: Run install.sh without a terminal
+        timeout-minutes: 2
+        run: |
+          FOLEY_ARCHIVE="$RUNNER_TEMP/termfoley-ci-test.tar.gz" FOLEY_INSTALL_DIR="$RUNNER_TEMP/bin" \
+            sh install.sh </dev/null 2>&1 | tee "$RUNNER_TEMP/install.log"
+          if grep -q 'Which shell' "$RUNNER_TEMP/install.log"; then
+            echo "install.sh prompted without a terminal" >&2
+            exit 1
+          fi
+          "$RUNNER_TEMP/bin/foley" --version
+          "$RUNNER_TEMP/bin/foley-shell" --version
+          [ "$("$RUNNER_TEMP/bin/foley-shell" -c 'echo ok')" = ok ]
+      - name: Refuse a bad checksum
+        run: |
+          echo "0000  termfoley-ci-test.tar.gz" > "$RUNNER_TEMP/termfoley-ci-test.tar.gz.sha256"
+          if FOLEY_ARCHIVE="$RUNNER_TEMP/termfoley-ci-test.tar.gz" FOLEY_INSTALL_DIR="$RUNNER_TEMP/bad" sh install.sh </dev/null; then
+            echo "install.sh accepted a bad checksum" >&2
+            exit 1
+          fi

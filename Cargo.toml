@@ -16,6 +16,11 @@ exclude = [".github/", ".idea/"]
 name = "foley"
 path = "src/main.rs"
 
+# A login shell that runs your shell inside foley; std and libc only.
+[[bin]]
+name = "foley-shell"
+path = "src/shell/main.rs"
+
 [dependencies]
 anyhow = "1.0.105"
 crossterm = "0.29"

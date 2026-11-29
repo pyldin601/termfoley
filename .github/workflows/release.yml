@@ -1,5 +1,5 @@
 # Builds termfoley for macOS and Linux (x86_64 and arm64) and publishes a GitHub
-# Release with the archives.
+# Release with the archives (each holding `foley` and `foley-shell`) and install.sh.
 #
 # To release: set `version` in Cargo.toml, move the CHANGELOG entries under that
 # version, commit, then push a matching tag:
@@ -60,12 +60,15 @@ jobs:
       - name: Smoke test
         # The Intel macOS binary can't run natively on the Apple Silicon runner.
         if: matrix.target != 'x86_64-apple-darwin'
-        run: target/${{ matrix.target }}/release/foley --version
+        run: |
+          target/${{ matrix.target }}/release/foley --version
+          target/${{ matrix.target }}/release/foley-shell --version
       - name: Package
         run: |
           name="termfoley-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir "$name"
-          cp "target/${{ matrix.target }}/release/foley" README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$name/"
+          cp "target/${{ matrix.target }}/release/foley" "target/${{ matrix.target }}/release/foley-shell" \
+            README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$name/"
           tar -czf "$name.tar.gz" "$name"
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
       - uses: actions/upload-artifact@v4
@@ -82,10 +85,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      # A versioned copy of the installer; the README's one-liner uses the one on master.
+      - run: cp install.sh dist/
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
