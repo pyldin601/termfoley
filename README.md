@@ -25,12 +25,23 @@ https://github.com/user-attachments/assets/a151eab7-48af-4edd-8cd1-a31b3a3d068e
 
 ## Install
 
-Download a binary for macOS or Linux (x86_64 or arm64) from the
-[latest release](https://github.com/pyldin601/termfoley/releases/latest), unpack it and put `foley` on your `PATH`:
+On macOS or Linux (x86_64 or arm64):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/pyldin601/termfoley/master/install.sh | sh
+```
+
+The script picks the release for your machine, checks its checksum and installs `foley` and `foley-shell` into
+`~/.local/bin`, without sudo. It never edits your dotfiles: if `~/.local/bin` isn't on your `PATH`, it prints the line to
+add. Then it offers to set up [`foley-shell`](#always-on-foley-shell). Run it again to upgrade; your setup is kept.
+`FOLEY_INSTALL_DIR` picks another directory, `FOLEY_VERSION=v0.2.0` a release, and `FOLEY_NO_SETUP=1` skips the setup.
+
+Or download an archive from the [latest release](https://github.com/pyldin601/termfoley/releases/latest), unpack it and
+put `foley` and `foley-shell` on your `PATH`:
 
 ```sh
 tar -xzf termfoley-v0.2.0-aarch64-apple-darwin.tar.gz
-sudo mv termfoley-v0.2.0-aarch64-apple-darwin/foley /usr/local/bin/
+mv termfoley-v0.2.0-aarch64-apple-darwin/foley* ~/.local/bin/
 ```
 
 Or build it with Rust 1.88+:
@@ -39,8 +50,8 @@ Or build it with Rust 1.88+:
 cargo install --git https://github.com/pyldin601/termfoley
 ```
 
-- **macOS:** the binaries aren't signed; if macOS blocks one, run
-  `xattr -d com.apple.quarantine /usr/local/bin/foley`.
+- **macOS:** the binaries aren't signed; if macOS blocks one you downloaded in a browser, run
+  `xattr -d com.apple.quarantine ~/.local/bin/foley ~/.local/bin/foley-shell`.
 - **Linux:** needs ALSA (`libasound.so.2`, present on desktops) and glibc 2.35+. Building needs
   `libasound2-dev pkg-config` (Debian, Ubuntu) or `alsa-lib-devel pkgconf` (Fedora).
 - **Windows** isn't supported yet.
@@ -65,6 +76,30 @@ foley -- ls --color=always  # `--` ends foley's options
 
 `foley` exits with the program's exit code (128 + signal number if a signal killed it). A foley started inside
 another one, which it detects through `FOLEY=1`, just runs its command, so sounds never play twice.
+
+## Always on: foley-shell
+
+`foley-shell` runs your shell inside `foley` in every new terminal. In anything that isn't an interactive terminal,
+such as scripts, `scp` or `ssh host command`, it runs the shell directly, so nothing else notices. If `foley` is missing
+or can't start, you still get your shell.
+
+```sh
+foley-shell --setup
+```
+
+Setup asks which shell to run (kept in `~/.config/foley/shell`) and whether to make `foley-shell` your login shell. The
+answer defaults to no. On yes it adds `foley-shell` to `/etc/shells` with `sudo` and runs `chsh`. If you'd rather not
+change your login shell, set your terminal app's command to `~/.local/bin/foley-shell` instead. Run setup again any time
+to pick another shell.
+
+To undo it, switch back to your previous shell, remove the `foley-shell` line from `/etc/shells`, and delete the files:
+
+```sh
+chsh -s /bin/zsh
+sudo sed -i.bak '/foley-shell/d' /etc/shells
+rm ~/.local/bin/foley ~/.local/bin/foley-shell
+rm -r ~/.config/foley
+```
 
 ## What you hear
 

@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- One-line install for macOS and Linux:
+  `curl -fsSL https://raw.githubusercontent.com/pyldin601/termfoley/master/install.sh | sh`.
+  It picks the right release, checks its checksum and installs into
+  `~/.local/bin` without sudo or dotfile edits; running it again upgrades.
+- `foley-shell`, a second command meant as a login shell: it runs the shell you
+  choose inside `foley` in interactive terminals and runs it directly everywhere
+  else. `foley-shell --setup` picks the shell and, only on an explicit yes, makes
+  `foley-shell` your login shell. Release archives now contain both commands.
 - Renamed from termtick to termfoley. The command is now `foley`, the nesting
   variable `FOLEY` and the release archives `termfoley-<version>-<target>`.
 - `--demo`: a scripted sci-fi hacking scene that shows off the sounds, with the
