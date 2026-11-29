@@ -10,7 +10,7 @@ repository = "https://github.com/pyldin601/termfoley"
 readme = "README.md"
 keywords = ["terminal", "pty", "sound", "cli", "ai"]
 categories = ["command-line-utilities", "multimedia::audio"]
-exclude = [".github/", ".idea/"]
+exclude = [".github/", ".idea/", "site/"]
 
 [[bin]]
 name = "foley"
