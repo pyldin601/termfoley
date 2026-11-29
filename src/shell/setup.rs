@@ -64,8 +64,23 @@ pub fn shell_choices(listed: Vec<PathBuf>, me: Option<&Path>) -> Vec<PathBuf> {
   choices
 }
 
-/// The answer Enter gives to "which shell": the configured shell, else `$SHELL`, else the account's shell, else the
-/// platform's usual shell, skipping any that is foley-shell or can't be used.
+/// The shell in use now: the configured shell, else `$SHELL`, else the account's shell, skipping any that is
+/// foley-shell or can't be used.
+pub fn current_shell(
+  configured: Option<&Path>,
+  env_shell: Option<&Path>,
+  account_shell: Option<&Path>,
+  me: Option<&Path>,
+) -> Option<PathBuf> {
+  [configured, env_shell, account_shell]
+    .into_iter()
+    .flatten()
+    .find(|shell| usable_shell(shell, me))
+    .map(Path::to_path_buf)
+}
+
+/// The answer Enter gives to "which shell": the current shell (see [`current_shell`]), else the platform's usual
+/// shell.
 pub fn default_shell(
   configured: Option<&Path>,
   env_shell: Option<&Path>,
@@ -73,12 +88,19 @@ pub fn default_shell(
   me: Option<&Path>,
   macos: bool,
 ) -> PathBuf {
-  [configured, env_shell, account_shell]
-    .into_iter()
-    .flatten()
-    .find(|shell| usable_shell(shell, me))
-    .map(Path::to_path_buf)
+  current_shell(configured, env_shell, account_shell, me)
     .unwrap_or_else(|| PathBuf::from(if macos { "/bin/zsh" } else { "/bin/bash" }))
+}
+
+/// One numbered line of the shell list, marked `(current)` when it is the same file as the current shell.
+pub fn choice_line(number: usize, shell: &Path, current: Option<&Path>) -> String {
+  let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+  let mark = if current.is_some_and(|current| real(current) == real(shell)) {
+    " (current)"
+  } else {
+    ""
+  };
+  format!("  {number}) {}{mark}", shell.display())
 }
 
 /// Only `y` and `yes`, in any case, are a yes; everything else, including Enter, is no.
@@ -267,6 +289,7 @@ fn ask_shell(tty: &mut Tty, config: &Path, me: Option<&Path>) -> PathBuf {
   let configured = fs::read(config).ok().and_then(|text| runtime::parse_config(&text));
   let env_shell = std::env::var_os("SHELL").map(PathBuf::from);
   let account = account_shell();
+  let current = current_shell(configured.as_deref(), env_shell.as_deref(), account.as_deref(), me);
   let default = default_shell(
     configured.as_deref(),
     env_shell.as_deref(),
@@ -281,7 +304,7 @@ fn ask_shell(tty: &mut Tty, config: &Path, me: Option<&Path>) -> PathBuf {
 
   tty.say("Which shell should foley-shell run inside foley?");
   for (i, shell) in choices.iter().enumerate() {
-    tty.say(&format!("  {}) {}", i + 1, shell.display()));
+    tty.say(&choice_line(i + 1, shell, current.as_deref()));
   }
   loop {
     let answer = tty.ask(&format!("Number or path [{}]: ", default.display()));
@@ -413,6 +436,34 @@ mod tests {
       PathBuf::from("/bin/zsh")
     );
     assert_eq!(default_shell(None, None, None, None, false), PathBuf::from("/bin/bash"));
+  }
+
+  #[test]
+  fn current_is_the_default_without_the_platform_fallback() {
+    let dir = temp_dir();
+    let a = make_exe(&dir, "a");
+    let me = make_exe(&dir, runtime::SELF_NAME);
+    assert_eq!(current_shell(None, Some(&me), Some(&a), Some(&me)), Some(a));
+    assert_eq!(current_shell(None, Some(&me), None, Some(&me)), None);
+  }
+
+  #[test]
+  fn list_marks_the_current_shell_by_file() {
+    let dir = temp_dir();
+    let zsh = make_exe(&dir, "zsh");
+    let bash = make_exe(&dir, "bash");
+    let zsh_link = dir.join("zsh-again");
+    symlink(&zsh, &zsh_link).unwrap();
+    assert_eq!(
+      choice_line(7, &zsh, Some(&zsh)),
+      format!("  7) {} (current)", zsh.display())
+    );
+    assert_eq!(
+      choice_line(7, &zsh, Some(&zsh_link)),
+      format!("  7) {} (current)", zsh.display())
+    );
+    assert_eq!(choice_line(1, &bash, Some(&zsh)), format!("  1) {}", bash.display()));
+    assert_eq!(choice_line(1, &bash, None), format!("  1) {}", bash.display()));
   }
 
   #[test]
