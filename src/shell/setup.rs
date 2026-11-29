@@ -3,7 +3,8 @@
 //! Questions go to and answers come from `/dev/tty`, not stdin and stdout, so setup works when the installer that
 //! runs it was itself piped into `sh`.
 
-use std::ffi::{CStr, OsString};
+use std::ffi::{CStr, OsStr, OsString};
+use std::fmt::Display;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -92,15 +93,71 @@ pub fn default_shell(
     .unwrap_or_else(|| PathBuf::from(if macos { "/bin/zsh" } else { "/bin/bash" }))
 }
 
+/// ANSI colors for setup's output, or none at all.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+  color: bool,
+}
+
+impl Style {
+  pub const PLAIN: Style = Style { color: false };
+
+  /// Colors for a terminal, unless `NO_COLOR` is set to anything (https://no-color.org) or `TERM` is `dumb`.
+  pub fn for_terminal(no_color: Option<&OsStr>, term: Option<&OsStr>) -> Style {
+    let no_color = no_color.is_some_and(|value| !value.is_empty());
+    let dumb = term.is_some_and(|term| term == "dumb");
+    Style {
+      color: !no_color && !dumb,
+    }
+  }
+
+  fn paint(self, code: &str, text: impl Display) -> String {
+    if self.color {
+      format!("\x1b[{code}m{text}\x1b[0m")
+    } else {
+      text.to_string()
+    }
+  }
+
+  pub fn bold(self, text: impl Display) -> String {
+    self.paint("1", text)
+  }
+
+  pub fn dim(self, text: impl Display) -> String {
+    self.paint("2", text)
+  }
+
+  pub fn green(self, text: impl Display) -> String {
+    self.paint("32", text)
+  }
+
+  pub fn yellow(self, text: impl Display) -> String {
+    self.paint("33", text)
+  }
+
+  pub fn cyan(self, text: impl Display) -> String {
+    self.paint("36", text)
+  }
+}
+
 /// One numbered line of the shell list, marked `(current)` when it is the same file as the current shell.
-pub fn choice_line(number: usize, shell: &Path, current: Option<&Path>) -> String {
+pub fn choice_line(number: usize, shell: &Path, current: Option<&Path>, style: Style) -> String {
   let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
   let mark = if current.is_some_and(|current| real(current) == real(shell)) {
-    " (current)"
+    format!(" {}", style.green("(current)"))
   } else {
-    ""
+    String::new()
   };
-  format!("  {number}) {}{mark}", shell.display())
+  format!(
+    "  {} {}{mark}",
+    style.dim(format!("{number})")),
+    style.cyan(shell.display())
+  )
+}
+
+/// A question and its default or choices, such as `Make foley-shell your login shell? [y/N] `.
+fn question(style: Style, text: &str, hint: &str) -> String {
+  format!("{} {} ", style.bold(text), style.dim(hint))
 }
 
 /// Only `y` and `yes`, in any case, are a yes; everything else, including Enter, is no.
@@ -171,6 +228,7 @@ fn account_shell() -> Option<PathBuf> {
 struct Tty {
   reader: BufReader<File>,
   writer: File,
+  style: Style,
 }
 
 impl Tty {
@@ -179,6 +237,10 @@ impl Tty {
     Ok(Tty {
       writer: file.try_clone()?,
       reader: BufReader::new(file),
+      style: Style::for_terminal(
+        std::env::var_os("NO_COLOR").as_deref(),
+        std::env::var_os("TERM").as_deref(),
+      ),
     })
   }
 
@@ -233,6 +295,8 @@ pub fn run(args: &[OsString]) -> i32 {
     return 1;
   };
   let mut tty = Tty::open().ok();
+  // Without a terminal, output goes to stdout, which is no terminal either: keep it plain.
+  let style = tty.as_ref().map_or(Style::PLAIN, |tty| tty.style);
 
   let shell = match (opts.shell, tty.as_mut()) {
     (Some(shell), _) => {
@@ -255,13 +319,18 @@ pub fn run(args: &[OsString]) -> i32 {
 
   say(
     &mut tty,
-    &format!("foley-shell will run {} inside foley.", shell.display()),
+    &format!(
+      "{} {} {}",
+      style.green("foley-shell will run"),
+      style.cyan(shell.display()),
+      style.green("inside foley.")
+    ),
   );
 
   let me_path = me.clone().unwrap_or_else(|| PathBuf::from(runtime::SELF_NAME));
   let already = me.is_some() && account_shell().and_then(|s| s.canonicalize().ok()) == me;
   let login = if already {
-    say(&mut tty, "foley-shell is already your login shell.");
+    say(&mut tty, &style.green("foley-shell is already your login shell."));
     true
   } else if opts.no_login_shell {
     false
@@ -273,14 +342,17 @@ pub fn run(args: &[OsString]) -> i32 {
 
   say(&mut tty, "");
   if login {
-    say(&mut tty, "New terminals will run your shell inside foley.");
+    say(&mut tty, &style.bold("New terminals will run your shell inside foley."));
   } else {
     say(
       &mut tty,
       "Your login shell is unchanged. To use foley-shell, set your terminal app's command to",
     );
-    say(&mut tty, &format!("  {}", me_path.display()));
-    say(&mut tty, "or run foley-shell --setup again.");
+    say(&mut tty, &format!("  {}", style.cyan(me_path.display())));
+    say(
+      &mut tty,
+      &format!("or run {} again.", style.cyan("foley-shell --setup")),
+    );
   }
   0
 }
@@ -302,44 +374,55 @@ fn ask_shell(tty: &mut Tty, config: &Path, me: Option<&Path>) -> PathBuf {
     .unwrap_or_default();
   let choices = shell_choices(listed, me);
 
-  tty.say("Which shell should foley-shell run inside foley?");
+  let style = tty.style;
+  tty.say(&style.bold("Which shell should foley-shell run inside foley?"));
   for (i, shell) in choices.iter().enumerate() {
-    tty.say(&choice_line(i + 1, shell, current.as_deref()));
+    tty.say(&choice_line(i + 1, shell, current.as_deref(), style));
   }
   loop {
-    let answer = tty.ask(&format!("Number or path [{}]: ", default.display()));
+    let answer = tty.ask(&question(style, "Number or path", &format!("[{}]:", default.display())));
     match parse_choice(&answer, &choices, &default) {
       Some(shell) if usable_shell(&shell, me) => return shell,
-      Some(shell) => tty.say(&format!("{} isn't a shell that can be used here.", shell.display())),
-      None => tty.say("Type a number from the list, a full path, or press Enter."),
+      Some(shell) => tty.say(&style.yellow(format!("{} isn't a shell that can be used here.", shell.display()))),
+      None => tty.say(&style.yellow("Type a number from the list, a full path, or press Enter.")),
     }
   }
 }
 
+/// Says that the login shell wasn't changed, why, and the commands that change it by hand.
+fn say_manual(tty: &mut Tty, problem: &str, me: &Path) {
+  let style = tty.style;
+  let me = sh_quote(me);
+  tty.say(&format!("{} To do it by hand:", style.yellow(problem)));
+  tty.say(&format!(
+    "  {}",
+    style.cyan(format!("printf '%s\\n' {me} | sudo tee -a /etc/shells"))
+  ));
+  tty.say(&format!("  {}", style.cyan(format!("chsh -s {me}"))));
+}
+
 /// Asks whether to make foley-shell the login shell and, on yes, does it. Returns whether it is now the login shell.
 fn ask_login_shell(tty: &mut Tty, me: &Path, shell: &Path) -> bool {
+  let style = tty.style;
   if !runtime::alsa_available() {
     tty.say(&format!(
-      "Note: foley needs ALSA (libasound.so.2), which isn't installed. Until it is, foley-shell acts like plain {}.",
+      "{} foley needs ALSA (libasound.so.2), which isn't installed. Until it is, foley-shell acts like plain {}.",
+      style.yellow("Note:"),
       shell.display()
     ));
   }
-  if !is_yes(&tty.ask("Make foley-shell your login shell? [y/N] ")) {
+  if !is_yes(&tty.ask(&question(style, "Make foley-shell your login shell?", "[y/N]"))) {
     return false;
   }
 
-  let manual = format!(
-    "To do it by hand:\n  printf '%s\\n' {0} | sudo tee -a /etc/shells\n  chsh -s {0}",
-    sh_quote(me)
-  );
   let listed = fs::read(ETC_SHELLS)
     .map(|text| parse_etc_shells(&text))
     .unwrap_or_default();
   if !listed.iter().any(|listed| listed == me) {
-    tty.say(&format!(
+    tty.say(&style.dim(format!(
       "chsh only accepts shells listed in /etc/shells, so {} will be added there with sudo, which may ask for your password.",
       me.display()
-    ));
+    )));
     let added = Command::new("sh")
       .args(["-c", r#"printf '%s\n' "$1" | sudo tee -a /etc/shells >/dev/null"#, "sh"])
       .arg(me)
@@ -349,7 +432,7 @@ fn ask_login_shell(tty: &mut Tty, me: &Path, shell: &Path) -> bool {
       .status()
       .is_ok_and(|status| status.success());
     if !added {
-      tty.say(&format!("Couldn't add it to /etc/shells. {manual}"));
+      say_manual(tty, "Couldn't add it to /etc/shells.", me);
       return false;
     }
   }
@@ -362,9 +445,9 @@ fn ask_login_shell(tty: &mut Tty, me: &Path, shell: &Path) -> bool {
     .status()
     .is_ok_and(|status| status.success());
   if changed {
-    tty.say("foley-shell is now your login shell.");
+    tty.say(&style.green("foley-shell is now your login shell."));
   } else {
-    tty.say(&format!("chsh didn't change the login shell. {manual}"));
+    say_manual(tty, "chsh didn't change the login shell.", me);
   }
   changed
 }
@@ -454,16 +537,42 @@ mod tests {
     let bash = make_exe(&dir, "bash");
     let zsh_link = dir.join("zsh-again");
     symlink(&zsh, &zsh_link).unwrap();
+    let plain = Style::PLAIN;
     assert_eq!(
-      choice_line(7, &zsh, Some(&zsh)),
+      choice_line(7, &zsh, Some(&zsh), plain),
       format!("  7) {} (current)", zsh.display())
     );
     assert_eq!(
-      choice_line(7, &zsh, Some(&zsh_link)),
+      choice_line(7, &zsh, Some(&zsh_link), plain),
       format!("  7) {} (current)", zsh.display())
     );
-    assert_eq!(choice_line(1, &bash, Some(&zsh)), format!("  1) {}", bash.display()));
-    assert_eq!(choice_line(1, &bash, None), format!("  1) {}", bash.display()));
+    assert_eq!(
+      choice_line(1, &bash, Some(&zsh), plain),
+      format!("  1) {}", bash.display())
+    );
+    assert_eq!(choice_line(1, &bash, None, plain), format!("  1) {}", bash.display()));
+  }
+
+  #[test]
+  fn list_line_in_color() {
+    let color = Style::for_terminal(None, Some(OsStr::new("xterm-256color")));
+    let zsh = Path::new("/no/such/zsh");
+    assert_eq!(
+      choice_line(2, zsh, Some(zsh), color),
+      "  \x1b[2m2)\x1b[0m \x1b[36m/no/such/zsh\x1b[0m \x1b[32m(current)\x1b[0m"
+    );
+  }
+
+  #[test]
+  fn color_is_off_for_no_color_and_dumb_terminals() {
+    let on = Style::for_terminal(None, None);
+    assert_ne!(on, Style::PLAIN);
+    assert_eq!(on.bold("hi"), "\x1b[1mhi\x1b[0m");
+    assert_eq!(Style::for_terminal(Some(OsStr::new("1")), None), Style::PLAIN);
+    assert_eq!(Style::for_terminal(None, Some(OsStr::new("dumb"))), Style::PLAIN);
+    // An empty NO_COLOR doesn't count, per no-color.org.
+    assert_eq!(Style::for_terminal(Some(OsStr::new("")), None), on);
+    assert_eq!(Style::PLAIN.yellow("hi"), "hi");
   }
 
   #[test]
