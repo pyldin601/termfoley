@@ -10,7 +10,7 @@ repository = "https://github.com/pyldin601/termtick"
 readme = "README.md"
 keywords = ["terminal", "pty", "sound", "cli", "ai"]
 categories = ["command-line-utilities", "multimedia::audio"]
-exclude = [".github/", ".idea/"]
+exclude = [".github/", ".idea/", "assets/"]
 
 [dependencies]
 anyhow = "1.0.105"

@@ -18,6 +18,15 @@ termtick claude
 termtick doesn't change anything you see. It sits between your terminal and the program, passes the program's output
 through unchanged and only listens.
 
+## Demo
+
+`termtick --demo` plays a scripted sci-fi scene of a hacker breaking into a fictional military network. Turn the sound
+on:
+
+<video src="https://github.com/pyldin601/termtick/raw/master/assets/termtick_demo.mp4" controls width="720"></video>
+
+If the player doesn't show, [watch the video here](assets/termtick_demo.mp4).
+
 ## Install
 
 ### Prebuilt binaries
