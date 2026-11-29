@@ -1,7 +1,7 @@
 # Publishes the landing page in site/ to GitHub Pages
 # (https://pyldin601.github.io/termfoley/) whenever it changes on master.
 #
-# One-time setup: Settings > Pages > Build and deployment > Source: GitHub Actions.
+# One-time setup (done): Settings > Pages > Build and deployment > Source: GitHub Actions.
 name: Pages
 
 on:
@@ -28,12 +28,39 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.retry-1.outputs.page_url || steps.retry-2.outputs.page_url || steps.retry-3.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
-      - id: deployment
+
+      # deploy-pages looks the artifact up once, and right after the upload it is often not listed yet
+      # ("No artifacts named github-pages were found"): https://github.com/actions/deploy-pages/issues/451.
+      # Retry only the deploy. Re-running the whole job doesn't help: a second upload makes the lookup fail on
+      # two artifacts. Drop the retries once https://github.com/actions/deploy-pages/pull/455 is released.
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - if: steps.deployment.outcome == 'failure'
+        run: sleep 5
+      - name: Deploy (retry 1)
+        id: retry-1
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - if: steps.retry-1.outcome == 'failure'
+        run: sleep 20
+      - name: Deploy (retry 2)
+        id: retry-2
+        if: steps.retry-1.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - if: steps.retry-2.outcome == 'failure'
+        run: sleep 60
+      - name: Deploy (retry 3)
+        id: retry-3
+        if: steps.retry-2.outcome == 'failure'
         uses: actions/deploy-pages@v5
