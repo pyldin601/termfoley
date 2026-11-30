@@ -316,7 +316,7 @@ pub fn run(args: &[OsString]) -> i32 {
   let shell = match (opts.shell, tty.as_mut()) {
     (Some(shell), _) => {
       if !usable_shell(&shell, me.as_deref()) {
-        eprintln!("foley-shell: {} isn't a shell that can be used here", shell.display());
+        eprintln!("foley-shell: {} isn't a usable shell", shell.display());
         return 2;
       }
       shell
@@ -332,20 +332,9 @@ pub fn run(args: &[OsString]) -> i32 {
     return 1;
   }
 
-  say(
-    &mut tty,
-    &format!(
-      "{} {} {}",
-      style.green("foley-shell will run"),
-      style.cyan(shell.display()),
-      style.green("inside foley.")
-    ),
-  );
-
   let me_path = me.clone().unwrap_or_else(|| PathBuf::from(runtime::SELF_NAME));
   let already = me.is_some() && account_shell().and_then(|s| s.canonicalize().ok()) == me;
   let login = if already {
-    say(&mut tty, &style.green("foley-shell is already your login shell."));
     true
   } else if opts.no_login_shell {
     false
@@ -357,17 +346,23 @@ pub fn run(args: &[OsString]) -> i32 {
 
   say(&mut tty, "");
   if login {
-    say(&mut tty, &style.bold("New terminals will run your shell inside foley."));
+    say(
+      &mut tty,
+      &format!(
+        "{} New terminals will run {} inside foley.",
+        style.green("Done."),
+        style.cyan(shell.display())
+      ),
+    );
   } else {
     say(
       &mut tty,
-      "Your login shell is unchanged. To use foley-shell, set your terminal app's command to",
+      &format!(
+        "{} To use it, set your terminal app's command to:",
+        style.green("Saved.")
+      ),
     );
     say(&mut tty, &format!("  {}", style.cyan(me_path.display())));
-    say(
-      &mut tty,
-      &format!("or run {} again.", style.cyan("foley-shell --setup")),
-    );
   }
   0
 }
@@ -390,7 +385,7 @@ fn ask_shell(tty: &mut Tty, config: &Path, me: Option<&Path>) -> PathBuf {
   let choices = shell_choices(listed, me);
 
   let style = tty.style;
-  tty.say(&style.bold("Which shell should foley-shell run inside foley?"));
+  tty.say(&style.bold("Which shell should run inside foley?"));
   for (i, shell) in choices.iter().enumerate() {
     tty.say(&choice_line(i + 1, shell, current.as_deref(), style));
   }
@@ -398,8 +393,8 @@ fn ask_shell(tty: &mut Tty, config: &Path, me: Option<&Path>) -> PathBuf {
     let answer = tty.ask(&question(style, "Number or path", &format!("[{}]:", default.display())));
     match parse_choice(&answer, &choices, &default) {
       Some(shell) if usable_shell(&shell, me) => return shell,
-      Some(shell) => tty.say(&style.yellow(format!("{} isn't a shell that can be used here.", shell.display()))),
-      None => tty.say(&style.yellow("Type a number from the list, a full path, or press Enter.")),
+      Some(shell) => tty.say(&style.yellow(format!("{} isn't a usable shell.", shell.display()))),
+      None => tty.say(&style.yellow("Type a number, a full path, or press Enter.")),
     }
   }
 }
@@ -421,7 +416,7 @@ fn ask_login_shell(tty: &mut Tty, me: &Path, shell: &Path) -> bool {
   let style = tty.style;
   if !runtime::alsa_available() {
     tty.say(&format!(
-      "{} foley needs ALSA (libasound.so.2), which isn't installed. Until it is, foley-shell acts like plain {}.",
+      "{} ALSA (libasound.so.2) is missing; until it's installed you get plain {}, without sounds.",
       style.yellow("Note:"),
       shell.display()
     ));
@@ -434,10 +429,7 @@ fn ask_login_shell(tty: &mut Tty, me: &Path, shell: &Path) -> bool {
     .map(|text| parse_etc_shells(&text))
     .unwrap_or_default();
   if !listed.iter().any(|listed| listed == me) {
-    tty.say(&style.dim(format!(
-      "chsh only accepts shells listed in /etc/shells, so {} will be added there with sudo, which may ask for your password.",
-      me.display()
-    )));
+    tty.say(&style.dim("Adding it to /etc/shells with sudo, so chsh accepts it:"));
     let added = Command::new("sh")
       .args(["-c", r#"printf '%s\n' "$1" | sudo tee -a /etc/shells >/dev/null"#, "sh"])
       .arg(me)
@@ -459,9 +451,7 @@ fn ask_login_shell(tty: &mut Tty, me: &Path, shell: &Path) -> bool {
     .stderr(tty.stdio())
     .status()
     .is_ok_and(|status| status.success());
-  if changed {
-    tty.say(&style.green("foley-shell is now your login shell."));
-  } else {
+  if !changed {
     say_manual(tty, "chsh didn't change the login shell.", me);
   }
   changed

@@ -6,7 +6,7 @@
 # Installs into ~/.local/bin without sudo and never edits your dotfiles. Settings, all optional:
 #   FOLEY_INSTALL_DIR  where to install (default ~/.local/bin)
 #   FOLEY_VERSION      a release tag to install, such as v0.2.0 (default: the latest)
-#   FOLEY_NO_SETUP=1   don't run `foley-shell --setup` afterwards
+#   FOLEY_NO_SETUP=1   don't offer to set up shell integration (`foley-shell --setup`)
 #   FOLEY_ARCHIVE      install from this local archive instead of downloading (for testing)
 set -eu
 
@@ -45,8 +45,7 @@ detect_target() {
       die "glibc $glibc is older than 2.35, which the binaries need; try: cargo install --git $repo"
     fi
     if ! { ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } | grep -q 'libasound\.so\.2'; then
-      say "warning: ALSA (libasound.so.2) isn't installed; foley needs it for sound"
-      say "  install libasound2 (Debian, Ubuntu) or alsa-lib (Fedora)"
+      say "warning: foley needs ALSA: install libasound2 (Debian, Ubuntu) or alsa-lib (Fedora)"
     fi
   fi
   target="$arch-$os"
@@ -89,7 +88,7 @@ install_bins() { # install_bins <unpacked dir> <install dir>
 
 path_hint() { # path_hint <install dir>
   case ":$PATH:" in *":$1:"*) return ;; esac
-  say "$1 isn't on your PATH. Add it, then open a new terminal:"
+  say "$1 isn't on your PATH; add it and open a new terminal:"
   case "${SHELL##*/}" in
     zsh) say "  echo 'export PATH=\"$1:\$PATH\"' >> ~/.zshrc" ;;
     fish) say "  fish_add_path $1" ;;
@@ -101,14 +100,22 @@ path_hint() { # path_hint <install dir>
   esac
 }
 
+ask_yes() { # ask_yes <question>: Enter or y is yes; asks on the terminal, since stdin is this script
+  printf 'termfoley: %s [Y/n] ' "$1" >/dev/tty
+  read -r answer </dev/tty || answer=n
+  case "$answer" in "" | [Yy] | [Yy][Ee][Ss]) return 0 ;; *) return 1 ;; esac
+}
+
 run_setup() { # run_setup <install dir>
   config="${XDG_CONFIG_HOME:-$HOME/.config}/foley/shell"
   if [ -f "$config" ]; then
-    say "Kept your foley-shell setup; run foley-shell --setup to change it."
+    say "kept your shell integration (change it: foley-shell --setup)"
   elif [ "${FOLEY_NO_SETUP:-}" = 1 ] || ! (: </dev/tty) 2>/dev/null; then
-    say "Run foley-shell --setup to make a shell that always runs inside foley."
+    say "for sounds in every terminal, run: foley-shell --setup"
+  elif ask_yes "Set up shell integration (foley in every new terminal)?"; then
+    "$1/foley-shell" --setup </dev/tty || say "setup didn't finish; retry with: foley-shell --setup"
   else
-    "$1/foley-shell" --setup </dev/tty || say "setup didn't finish; run foley-shell --setup to try again"
+    say "skipped; run foley-shell --setup any time"
   fi
 }
 
@@ -133,11 +140,11 @@ main() {
   mkdir "$tmp/unpacked"
   tar -xzf "$archive" -C "$tmp/unpacked"
   install_bins "$(dirname "$(find "$tmp/unpacked" -type f -name foley | head -1)")" "$dir"
-  say "installed foley and foley-shell into $dir"
-  if version=$("$dir/foley" --version 2>&1); then
-    say "$version"
+  if version=$("$dir/foley" --version 2>/dev/null); then
+    say "installed $version to $dir"
   else
-    say "warning: foley doesn't start here; it needs ALSA: libasound2 (Debian, Ubuntu) or alsa-lib (Fedora)"
+    say "installed to $dir"
+    say "warning: foley doesn't start; it needs ALSA: libasound2 (Debian, Ubuntu) or alsa-lib (Fedora)"
   fi
   path_hint "$dir"
   run_setup "$dir"
