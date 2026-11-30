@@ -213,7 +213,7 @@
 
     /* Hero */
     .hero {
-      padding: 72px 0 56px;
+      padding: 56px 0;
       text-align: center;
     }
 
@@ -309,10 +309,14 @@
       margin: 0 10px;
     }
 
-    /* Demo */
+    /* Demo: the player sits in the hero, between the subtitle and the buttons. */
     .demo {
       position: relative;
-      margin-top: 8px;
+      z-index: 0;
+      /* On a short laptop screen the player narrows, so the Watch demo button shows without scrolling. */
+      max-width: min(100%, max(640px, (100svh - 600px) * 2.9));
+      margin: 36px auto 0;
+      text-align: left;
     }
 
     .demo::before {
@@ -363,6 +367,70 @@
       height: auto;
       aspect-ratio: 1296 / 890;
       background: #000;
+    }
+
+    .player {
+      position: relative;
+    }
+
+    /* Covers the poster until the demo starts, so a click anywhere on it plays the video. */
+    .watch {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 0;
+      border: 0;
+      background: radial-gradient(ellipse at center, rgb(9 9 11 / 0.25), rgb(9 9 11 / 0.65));
+      cursor: pointer;
+    }
+
+    .watch[hidden] {
+      display: none;
+    }
+
+    .watch:focus-visible {
+      outline: none;
+    }
+
+    .watch-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 16px;
+      padding: 12px 34px 12px 12px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #052e16;
+      font: 600 22px/1 var(--sans);
+      letter-spacing: -0.01em;
+      box-shadow: 0 0 0 6px rgb(74 222 128 / 0.18), 0 16px 60px -10px rgb(74 222 128 / 0.8);
+      transition: transform 0.2s, background 0.2s;
+    }
+
+    .watch:hover .watch-pill {
+      background: #6ee79a;
+      transform: scale(1.04);
+    }
+
+    .watch:focus-visible .watch-pill {
+      outline: 2px solid #fff;
+      outline-offset: 6px;
+    }
+
+    .watch-icon {
+      display: grid;
+      place-items: center;
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      background: #052e16;
+      color: var(--accent);
+    }
+
+    .watch-icon svg {
+      width: 22px;
+      height: 22px;
+      margin-left: 3px;
     }
 
     /* Features */
@@ -638,6 +706,27 @@
         margin-right: 0;
       }
 
+      .demo {
+        margin-top: 32px;
+      }
+
+      .watch-pill {
+        gap: 12px;
+        padding: 8px 22px 8px 8px;
+        font-size: 17px;
+      }
+
+      .watch-icon {
+        width: 38px;
+        height: 38px;
+      }
+
+      .watch-icon svg {
+        width: 17px;
+        height: 17px;
+        margin-left: 2px;
+      }
+
       .cmd {
         padding-left: 16px;
       }
@@ -702,22 +791,33 @@ _/  |_  ___________  ______/ ____\____ |  |   ____ ___.__.
  |__|  \___  &gt;__|  |__|_|  /__|  \____/|____/\___  &gt; ____|
            \/            \/                      \/\/</pre>
       <h1>Sci-fi computer sounds for your terminal.</h1>
-      <p class="sub">Wrap Claude Code, Codex or any command, and hear it work.</p>
+      <p class="sub">Audio feedback for Claude Code, Codex and any other command.</p>
+
+      <div class="demo" id="demo">
+        <div class="window">
+          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>foley --demo</span></div>
+          <div class="player">
+            <video controls preload="metadata" playsinline poster="poster.jpg" width="1296" height="890">
+              <source src="demo.mp4" type="video/mp4">
+              Your browser can't play this video. <a href="demo.mp4">Download it</a> instead.
+            </video>
+            <button class="watch" type="button" hidden>
+              <span class="watch-pill">
+                <span class="watch-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.2v13.6L19 12z"/></svg>
+                </span>
+                Watch demo
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div class="cta">
         <a class="btn primary" href="#install">Install</a>
         <a class="btn" href="https://github.com/pyldin601/termfoley">View on GitHub</a>
       </div>
       <div class="meta"><span>macOS and Linux</span><span>Open source</span></div>
-    </div>
-
-    <div class="demo" id="demo">
-      <div class="window">
-        <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>foley --demo</span></div>
-        <video controls preload="metadata" playsinline poster="poster.jpg" width="1296" height="890">
-          <source src="demo.mp4" type="video/mp4">
-          Your browser can't play this video. <a href="demo.mp4">Download it</a> instead.
-        </video>
-      </div>
     </div>
 
     <div class="features">
@@ -817,6 +917,20 @@ _/  |_  ___________  ______/ ____\____ |  |   ____ ___.__.
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
+
+    // The demo starts from the Watch demo button; the native controls show up once it plays.
+    // Without this script the video keeps its controls and the button stays hidden.
+    const video = document.querySelector('.demo video');
+    const watch = document.querySelector('.watch');
+    video.controls = false;
+    watch.hidden = false;
+    watch.addEventListener('click', () => {
+      video.play();
+    });
+    video.addEventListener('play', () => {
+      watch.hidden = true;
+      video.controls = true;
+    });
 
     // Copy buttons.
     for (const button of document.querySelectorAll('.copy')) {
