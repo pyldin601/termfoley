@@ -223,17 +223,17 @@
       font: 500 clamp(5px, calc((100vw - 32px) / 36), 15px)/1.15 var(--mono);
       white-space: pre;
       text-align: left;
-      /* Two layers, both clipped to the text: a white shine band that sweeps across on load, over the gradient. */
+      /* Two layers, both clipped to the text: a narrow white shine band that sweeps across on load, over the gradient. */
       background:
         linear-gradient(
             105deg,
-            transparent 40%,
-            rgb(255 255 255 / 0.55) 46%,
+            transparent 47%,
+            rgb(255 255 255 / 0.75) 48.6%,
             #fff 50%,
-            rgb(255 255 255 / 0.55) 54%,
-            transparent 60%
+            rgb(255 255 255 / 0.75) 51.4%,
+            transparent 53%
           )
-          110% 0 / 250% 100% no-repeat,
+          100% 0 / 250% 100% no-repeat,
         linear-gradient(100deg, #bbf7d0 0%, var(--accent) 45%, var(--accent-2) 100%);
       -webkit-background-clip: text;
       background-clip: text;
@@ -241,33 +241,34 @@
       filter: drop-shadow(0 0 18px rgb(74 222 128 / 0.25));
       user-select: none;
       animation:
-        logo-shine 1.6s cubic-bezier(0.45, 0, 0.2, 1) 0.35s both,
-        logo-glow 1.9s ease-out 0.2s both;
+        logo-shine 1.2s cubic-bezier(0.45, 0, 0.2, 1) 0.35s both,
+        logo-glow 1.6s ease-out 0.2s both;
     }
 
-    /* With the band layer at 250% width, 110% puts the band just left of the logo and -10% just right of it. */
+    /* With the band layer at 250% width, 100% puts the band just left of the logo and 0% just right of it. */
     @keyframes logo-shine {
       from {
-        background-position: 110% 0, 0 0;
+        background-position: 100% 0, 0 0;
       }
 
       to {
-        background-position: -10% 0, 0 0;
+        background-position: 0% 0, 0 0;
       }
     }
 
-    /* The logo brightens and its glow swells while the shine passes, then settles to the resting glow. */
+    /* The glow swells while the shine passes, then settles to the resting glow. The text itself isn't brightened,
+       so the white band stands out against the green. */
     @keyframes logo-glow {
       from {
-        filter: brightness(1) drop-shadow(0 0 0 rgb(74 222 128 / 0));
+        filter: drop-shadow(0 0 0 rgb(74 222 128 / 0));
       }
 
       45% {
-        filter: brightness(1.4) drop-shadow(0 0 30px rgb(74 222 128 / 0.7));
+        filter: drop-shadow(0 0 26px rgb(74 222 128 / 0.6));
       }
 
       to {
-        filter: brightness(1) drop-shadow(0 0 18px rgb(74 222 128 / 0.25));
+        filter: drop-shadow(0 0 18px rgb(74 222 128 / 0.25));
       }
     }
 
