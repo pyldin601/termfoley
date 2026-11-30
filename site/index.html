@@ -142,12 +142,14 @@
     /* Hero */
     .hero {
       padding: 64px 0 48px;
+      text-align: center;
     }
 
     .logo {
-      margin: 0 0 32px;
-      font: 500 clamp(5px, calc((100vw - 32px) / 36), 14px)/1.15 var(--mono);
+      margin: 0 auto 36px;
+      font: 500 clamp(5px, calc((100vw - 32px) / 36), 20px)/1.15 var(--mono);
       white-space: pre;
+      text-align: left;
       /* Shrink to the text, so the shine band is sized against the logo, not the page. */
       width: max-content;
       /* Two layers, both clipped to the text: a narrow white band that sweeps across once on load, over the green. */
@@ -181,7 +183,7 @@
     }
 
     h1 {
-      margin: 0;
+      margin: 0 auto;
       max-width: 16em;
       font-size: clamp(30px, 5vw, 44px);
       line-height: 1.1;
@@ -199,6 +201,7 @@
     .cta {
       display: flex;
       flex-wrap: wrap;
+      justify-content: center;
       gap: 8px;
       margin-top: 28px;
     }
