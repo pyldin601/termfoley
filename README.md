@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/pyldin601/termfoley/master/install.
 
 The script picks the release for your machine, checks its checksum and installs `foley` and `foley-shell` into
 `~/.local/bin`, without sudo. It never edits your dotfiles: if `~/.local/bin` isn't on your `PATH`, it prints the line to
-add. Then it offers to set up [`foley-shell`](#always-on-foley-shell). Run it again to upgrade; your setup is kept.
+add. Then it asks whether to set up shell integration ([`foley-shell`](#always-on-foley-shell)). Run it again to upgrade; your setup is kept.
 `FOLEY_INSTALL_DIR` picks another directory, `FOLEY_VERSION=v0.2.0` a release, and `FOLEY_NO_SETUP=1` skips the setup.
 
 Or download an archive from the [latest release](https://github.com/pyldin601/termfoley/releases/latest), unpack it and

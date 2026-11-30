@@ -85,7 +85,7 @@ jobs:
         run: |
           FOLEY_ARCHIVE="$RUNNER_TEMP/termfoley-ci-test.tar.gz" FOLEY_INSTALL_DIR="$RUNNER_TEMP/bin" \
             sh install.sh </dev/null 2>&1 | tee "$RUNNER_TEMP/install.log"
-          if grep -q 'Which shell' "$RUNNER_TEMP/install.log"; then
+          if grep -Eq 'Set up shell integration|Which shell' "$RUNNER_TEMP/install.log"; then
             echo "install.sh prompted without a terminal" >&2
             exit 1
           fi
